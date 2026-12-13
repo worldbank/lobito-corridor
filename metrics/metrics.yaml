@@ -1,0 +1,84 @@
+# SINGLE SOURCE OF TRUTH for every number on the dashboard.
+# The Streamlit app, the tests and the generated Power BI measures all read this file.
+# Add a metric here, not in chart code.
+
+tables:
+  activity: dim_activity                    # one row per activity, alias `a`
+  bridges:                                  # many-to-one into activity_id
+    province:     {table: bridge_activity_province,     column: province_clean}
+    municipality: {table: bridge_activity_municipality, column: municipality}
+    project_type: {table: bridge_activity_project_type, column: project_type}
+    cofinancier:  {table: bridge_activity_cofinancier,  column: cofinancier}
+
+dimensions:                                 # columns of dim_activity usable for group-by / filters
+  country:            {column: country,                label: Country}
+  sector:             {column: sector,                 label: Sector}
+  status:             {column: status,                 label: Status of activity}
+  stage:              {column: stage,                  label: Project stage}
+  funding_group:      {column: funding_group,          label: Financing agency}
+  intervention_type:  {column: intervention_type,      label: Primary intervention}
+  lead_agency:        {column: lead_agency_simplified, label: Lead implementation agency}
+  scope:              {column: scope,                  label: Geographic scoping}
+  validation_status:  {column: validation_status,      label: KoBo validation status}
+  start_year:         {column: start_year,             label: Start year}
+  project_name:       {column: project_name,           label: Activity}
+
+metrics:
+  mapped_activities:
+    label: Mapped Activities
+    sql: COUNT(DISTINCT a.activity_id)
+    dax: DISTINCTCOUNT ( dim_activity[activity_id] )
+    format: integer
+  total_funding_usd:
+    label: Total Activities Funding (USD)
+    note: "'Total funding allocated to this project' - used by almost every visual."
+    sql: SUM(a.funding_total_usd)
+    dax: SUM ( dim_activity[funding_total_usd] )
+    format: usd
+  corridor_funding_usd:
+    label: Corridor Funding (USD)
+    note: "'Estimated funding within the Lobito Corridor' - used ONLY by Annual Investment in the Aug-2026 report."
+    sql: SUM(a.funding_corridor_usd)
+    dax: SUM ( dim_activity[funding_corridor_usd] )
+    format: usd
+  activities_on_track:
+    label: Activities on track
+    sql: COUNT(DISTINCT CASE WHEN a.status = 'On track' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[status] = "On track" )
+    format: integer
+  activities_not_started:
+    label: Activities not yet started
+    sql: COUNT(DISTINCT CASE WHEN a.status = 'Not yet started' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[status] = "Not yet started" )
+    format: integer
+  activities_delayed:
+    label: Delayed activities
+    sql: COUNT(DISTINCT CASE WHEN a.status = 'Delayed' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[status] = "Delayed" )
+    format: integer
+  activities_under_implementation:
+    label: Under implementation activities
+    sql: COUNT(DISTINCT CASE WHEN a.stage = 'Under implementation' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[stage] = "Under implementation" )
+    format: integer
+  activities_approved:
+    label: Approved activities
+    sql: COUNT(DISTINCT CASE WHEN a.stage = 'Approved' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[stage] = "Approved" )
+    format: integer
+  activities_preparation:
+    label: Preparation activities
+    sql: COUNT(DISTINCT CASE WHEN a.stage = 'Preparation' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[stage] = "Preparation" )
+    format: integer
+  activities_pre_concept:
+    label: Pre-concept activities
+    sql: COUNT(DISTINCT CASE WHEN a.stage = 'Pre-Concept' THEN a.activity_id END)
+    dax: CALCULATE ( [Mapped Activities], dim_activity[stage] = "Pre-Concept" )
+    format: integer
+  share_of_funding:
+    label: Share of funding
+    sql: SUM(a.funding_total_usd) * 1.0 / NULLIF((SELECT SUM(funding_total_usd) FROM dim_activity), 0)
+    dax: DIVIDE ( [Total Activities Funding (USD)], CALCULATE ( [Total Activities Funding (USD)], ALL ( dim_activity ) ) )
+    format: percent
+    note: "Denominator ignores filters (matches DAX ALL). Replace with ALLSELECTED if you want share-of-visible."

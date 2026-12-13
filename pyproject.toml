@@ -1,11 +1,40 @@
 [project]
 name = "lobito-corridor"
 version = "0.1.0"
-description = "Add your description here"
+description = "LoCoMOTIV: KoBo survey exports -> tidy tables, metric layer and public data bundle"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "duckdb>=2.0.1",
+    "openpyxl>=3.1.5",
     "pandas>=3.1.1",
+    "pyarrow>=26.0.1",
     "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
     "requests>=2.34.2",
 ]
+
+[project.optional-dependencies]
+geo = [
+    "geopandas>=1.2.1",
+    "pyproj>=3.8.0",
+    "rasterio>=1.5.2",
+    "rasterstats>=0.23.0",
+    "shapely>=2.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "pytest>=9.2.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.14,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "locomotiv"   # src/locomotiv; the distribution is still called lobito-corridor
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

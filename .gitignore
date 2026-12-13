@@ -15,3 +15,11 @@ data/raw*/
 data/processed/
 .DS_Store
 .ipynb_checkpoints/
+
+# geospatial: large source files stay local; only each theme's SOURCES.md is tracked
+data/geospatial/**
+!data/geospatial/**/
+!data/geospatial/*/SOURCES.md
+
+# Power BI answer key: the workbook stays local (snapshot_ids CSV etc. remain trackable)
+data/from-power-bi/*.xlsx
