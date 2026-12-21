@@ -122,6 +122,12 @@ class MetricEngine:
         else:
             df.to_sql(name, self._con, index=False, if_exists="replace")
 
+    def district_labels(self) -> pd.DataFrame:
+        """adm2_code -> adm2_name, adm1_name, country_label from dim_adm2. Display only (names for tables that
+        are grouped by district); never used inside a metric."""
+        cur = self._con.execute("SELECT adm2_code, adm2_name, adm1_name, country_label FROM dim_adm2")
+        return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
+
     def for_session(self) -> "MetricEngine":
         """Same tables, own DuckDB cursor (DuckDB connections are not safe to share between threads).
         The sqlite3 fallback cannot share an in-memory database between connections: it returns self."""

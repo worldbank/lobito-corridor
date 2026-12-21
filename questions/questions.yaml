@@ -1,0 +1,724 @@
+# QUESTION BANK: the questions an analyst asks of the LoCoMOTIV data, mapped to metrics in metrics/metrics.yaml.
+#
+# Why: the dashboard becomes question-driven. Each question opens a ready answer: a headline sentence, a
+# chart or table, and the metric definitions and caveats. The same file is
+#   * a test suite (tests/test_questions.py runs every `ready` question against the public bundle), and
+#   * the routing target for a later LLM assistant. An LLM may pick a question id, slot values and filters,
+#     but never computes or writes numbers. The `variants` are paraphrases used to test that routing.
+#
+# Read by: src/locomotiv/questions.py (load, validate, answer). No numbers live in this file.
+#
+# Fields of a question
+#   id          unique, q_ prefix
+#   theme       a key of `themes`
+#   question    the wording shown to users
+#   variants    other ways people ask the same thing (for LLM routing tests)
+#   status      ready             answerable now from existing metrics in data/public
+#               needs_metric      the data exists; a metric must be added to metrics.yaml first (see needs.metrics)
+#               needs_pipeline    the KoBo form asks it, but clean.py / the bundle don't carry the field yet
+#               needs_layer       needs a geospatial layer that is planned but not published (see needs.layers)
+#               needs_data        no source yet; or the form does not ask it in a form that can answer it
+#   answer      ready questions only:
+#     metrics   metric ids, all of the same grain (MetricEngine.query rule)
+#     by        group-by dimensions or places; [] for a single number
+#     filters   fixed filters, e.g. {start_year: ["{year}"]}; "{slot}" is replaced by the slot value
+#     params    metric_params, e.g. {radius_km: "{radius_km}"}
+#     compare   optional list of {label, params}: the query runs once per entry, labelled
+#     sort      {by: <column>, descending: true}; top_n: keep the first N rows
+#     view      kpi | bar | table | timeline | map: how the app shows it
+#     template  headline sentence. {metric} is formatted by its metrics.yaml format, {slot} is the slot value,
+#               {top.<column>} (= {row1.<column>}) and {row2.<column>} ... read rows after sorting, {n_rows} is the
+#               row count. Answers grouped by district also get adm2_name, adm1_name and country_label.
+#   slots       user-adjustable values: {name: {default, type: int|str, choices?}}
+#   user_filters  which sidebar filters may narrow the answer: all | places | none
+#   caveats     shown under every answer. Short, plain language.
+#   needs       non-ready questions: what must be built (metrics with a definition, pipeline fields, layers, data)
+#   related     ids of follow-up questions
+#
+# Form revision seen 2026-12-21 (screenshots): it asks total, committed (USD) and cumulative disbursed (USD) funding;
+# stage choices are Planned / Under Preparation / Approved / Under Implementation / Closed / Completed; Angola's
+# province list uses the 2025 divisions (21 provinces, incl. Cuando, Cubango, Icolo e Bengo, Moxico Leste); no
+# municipality question was visible after the province question. The pipeline still reads the earlier revision.
+
+version: 1
+
+themes:
+  funding_overview:    Funding overview
+  commitments:         Commitments and disbursements
+  timing:              Timing
+  pipeline:            Pipeline and implementation status
+  corridor:            Geography and the corridor
+  gaps:                Investment gaps
+  sectors:             Sectors and interventions
+  mining_energy:       Mining and energy
+  access:              Accessibility and infrastructure
+  agri_env:            Agriculture and environment
+  data_quality:        Data quality and coverage
+
+common_caveats:
+  equal_split: >-
+    District funding is indicative: each activity's corridor funding is split equally over the districts it names
+    (or over all districts of its provinces when it names none).
+  worldpop_alpha: Population is WorldPop 2025, release R2025A, which WorldPop labels alpha.
+  commitments_not_disbursements: >-
+    Amounts are funding allocated to activities (commitments as reported), not money disbursed.
+  self_reported: Figures are self-reported by organisations through the KoBo form and validated by the team.
+  touching_districts: >-
+    "Districts touching the zone" includes whole districts with any part within the radius, so totals include
+    the parts of those districts outside the zone.
+
+questions:
+  # ------------------------------------------------------------------------------------------------ funding overview
+  - id: q_total_funding
+    theme: funding_overview
+    question: How much funding is allocated to Lobito Corridor activities?
+    variants:
+      - What is the total investment in the Lobito Corridor?
+      - How big is the corridor portfolio?
+    status: ready
+    answer:
+      metrics: [mapped_activities, total_funding_usd, corridor_funding_usd]
+      by: []
+      view: kpi
+      template: >-
+        {mapped_activities} activities with {total_funding_usd} total allocated funding, of which an estimated
+        {corridor_funding_usd} is within the Lobito Corridor.
+    user_filters: all
+    caveats: [commitments_not_disbursements, self_reported]
+    related: [q_funding_by_country, q_top_agencies, q_corridor_share]
+
+  - id: q_funding_by_country
+    theme: funding_overview
+    question: How is the funding split between Angola, DRC and Zambia?
+    variants:
+      - Which country receives the most corridor funding?
+      - Funding by country
+    status: ready
+    answer:
+      metrics: [total_funding_usd, corridor_funding_usd, mapped_activities]
+      by: [country]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "{top.country} has the most allocated funding: {top.total_funding_usd} across {top.mapped_activities} activities."
+    user_filters: all
+    caveats: [commitments_not_disbursements]
+    related: [q_funding_per_1000_by_country, q_agency_by_country]
+
+  - id: q_corridor_share
+    theme: funding_overview
+    question: What share of the total funding is estimated to be spent within the corridor?
+    variants:
+      - How much of the funding actually lands in the corridor?
+    status: needs_metric
+    needs:
+      metrics:
+        - id: corridor_share_of_total
+          definition: SUM(funding_corridor_usd) / SUM(funding_total_usd) over the same activities (format percent).
+    caveats: [self_reported]
+
+  - id: q_top_agencies
+    theme: funding_overview
+    question: Who are the largest financing agencies?
+    variants:
+      - Which donors fund the most?
+      - Top funders of the corridor
+    status: ready
+    answer:
+      metrics: [total_funding_usd, mapped_activities]
+      by: [funding_group]
+      sort: {by: total_funding_usd, descending: true}
+      top_n: 10
+      view: bar
+      template: "{top.funding_group} is the largest financing agency with {top.total_funding_usd} ({top.mapped_activities} activities)."
+    user_filters: all
+    caveats: [commitments_not_disbursements]
+    related: [q_agency_by_country, q_disbursement_rate]
+
+  - id: q_agency_by_country
+    theme: funding_overview
+    question: What does each financing agency fund in each country?
+    variants:
+      - Funding by agency and country
+    status: ready
+    answer:
+      metrics: [total_funding_usd]
+      by: [funding_group, country]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "The largest agency-country pair is {top.funding_group} in {top.country}: {top.total_funding_usd}."
+    user_filters: all
+    caveats: [commitments_not_disbursements]
+
+  - id: q_largest_activities
+    theme: funding_overview
+    question: Which are the largest activities?
+    variants:
+      - Biggest projects in the corridor
+    status: ready
+    answer:
+      metrics: [total_funding_usd, corridor_funding_usd]
+      by: [activity, project_name, country]
+      sort: {by: total_funding_usd, descending: true}
+      top_n: 10
+      view: table
+      template: "The largest activity is {top.project_name} ({top.country}) with {top.total_funding_usd}."
+    user_filters: all
+    caveats: [self_reported]
+
+  - id: q_concentration
+    theme: funding_overview
+    question: How concentrated is the funding? How many activities make up 80% of it?
+    variants:
+      - Is the portfolio dominated by a few large projects?
+    status: needs_metric
+    needs:
+      metrics:
+        - id: activities_for_80pct_funding
+          definition: >-
+            Smallest number of activities whose total funding reaches 80% of the filtered total (window over
+            activities sorted by funding, descending). Also report the top-5 share.
+
+  # ------------------------------------------------------------------------------------------------ commitments
+  - id: q_committed_disbursed
+    theme: commitments
+    question: How much has been committed and how much disbursed so far?
+    variants:
+      - How much money has actually been spent?
+      - Disbursed funding to date
+    status: needs_pipeline
+    needs:
+      pipeline_fields:
+        - "committed_usd: 'How much funding has the reporting organization committed to this project? (USD)' (optional; blank = unknown, 0 = none)"
+        - "disbursed_to_date_usd: 'How much of that funding has the reporting organization disbursed to date? (USD)' (cumulative to the submission date)"
+      metrics:
+        - id: committed_funding_usd
+          definition: SUM(committed_usd); count blanks separately (activities_commitment_unknown).
+        - id: disbursed_to_date_usd
+          definition: >-
+            SUM(disbursed_to_date_usd), with the as-of date shown (latest submission date of the summed rows),
+            and the number of activities with a blank answer.
+    caveats: [self_reported]
+    related: [q_disbursement_rate, q_disbursed_in_year]
+
+  - id: q_disbursement_rate
+    theme: commitments
+    question: What share of committed funding has been disbursed, by financing agency?
+    variants:
+      - Which agencies disburse fastest?
+    status: needs_pipeline
+    needs:
+      pipeline_fields: [committed_usd, disbursed_to_date_usd]
+      metrics:
+        - id: disbursement_rate
+          definition: >-
+            SUM(disbursed_to_date_usd) / SUM(committed_usd) over activities where BOTH are reported (not blank);
+            report how many activities were excluded.
+
+  - id: q_disbursed_in_year
+    theme: commitments
+    question: How much funding was disbursed to the Lobito Corridor in 2026?
+    variants:
+      - Disbursements this year
+      - How much was paid out in 2026?
+    status: needs_data
+    slots: {year: {default: 2026, type: int}}
+    needs:
+      data: >-
+        The form asks CUMULATIVE disbursement to the submission date, not per year. A yearly figure needs either a
+        per-year question in the form, or one submission per activity per year (then disbursed in year Y =
+        cumulative at end of Y minus cumulative at end of Y-1). Also, the form's disbursement question is for the
+        whole project, while 'in the corridor' would need a corridor share.
+      closest_ready: [q_starting_in_year, q_committed_disbursed]
+    caveats: [commitments_not_disbursements]
+
+  # ------------------------------------------------------------------------------------------------ timing
+  - id: q_funding_by_start_year
+    theme: timing
+    question: How much corridor funding starts in each year?
+    variants:
+      - Annual investment in the corridor
+      - Investment pipeline by year
+    status: ready
+    answer:
+      metrics: [corridor_funding_usd, mapped_activities]
+      by: [start_year]
+      sort: {by: start_year, descending: false}
+      view: bar
+      template: "Corridor funding by the activity's start year; {n_rows} start years in the data."
+    user_filters: all
+    caveats: [commitments_not_disbursements]
+    related: [q_starting_in_year, q_active_in_year]
+
+  - id: q_starting_in_year
+    theme: timing
+    question: How much corridor funding belongs to activities starting in a given year?
+    variants:
+      - What starts in 2026?
+      - New activities in 2027
+    status: ready
+    slots: {year: {default: 2026, type: int}}
+    answer:
+      metrics: [mapped_activities, corridor_funding_usd, total_funding_usd]
+      by: []
+      filters: {start_year: ["{year}"]}
+      view: kpi
+      template: >-
+        Activities starting in {year}: {mapped_activities}, with {corridor_funding_usd} estimated corridor funding
+        ({total_funding_usd} total). This is funding of activities starting that year, not money spent in it.
+    user_filters: all
+    caveats: [commitments_not_disbursements]
+
+  - id: q_active_in_year
+    theme: timing
+    question: How much funding is in activities active in a given year?
+    variants:
+      - What is running in 2026?
+    status: needs_metric
+    slots: {year: {default: 2026, type: int}}
+    needs:
+      metrics:
+        - id: corridor_funding_active_in_year_usd
+          definition: >-
+            SUM(funding_corridor_usd) over activities with start_year <= :year <= end_year (param year). Activities
+            without dates are excluded and counted.
+        - id: corridor_funding_spread_in_year_usd
+          definition: >-
+            Each activity's corridor funding spread evenly over its years from start_year to end_year; the share
+            falling in :year. An approximation of annual flows, labelled as such.
+
+  - id: q_timeline
+    theme: timing
+    question: When do the activities start and end?
+    variants:
+      - Activity timeline
+    status: ready
+    answer:
+      metrics: [activity_start_date, activity_end_date, total_funding_usd]
+      by: [activity, project_name, country, stage]
+      sort: {by: activity_start_date, descending: false}
+      view: timeline
+      template: "{n_rows} activities on the timeline."
+    user_filters: all
+    caveats: [self_reported]
+
+  # ------------------------------------------------------------------------------------------------ pipeline
+  - id: q_by_stage
+    theme: pipeline
+    question: How much funding is under implementation, and how much is still in the pipeline?
+    variants:
+      - Pipeline maturity
+      - How much is approved versus in preparation?
+    status: ready
+    answer:
+      metrics: [total_funding_usd, mapped_activities]
+      by: [stage]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "The largest stage by funding is {top.stage}: {top.total_funding_usd} across {top.mapped_activities} activities."
+    user_filters: all
+    caveats:
+      - commitments_not_disbursements
+      - >-
+        Stages follow the earlier form (Pre-Concept, Preparation, Approved, Under implementation). The current form
+        uses Planned, Under Preparation, Approved, Under Implementation, Closed / Completed; the mapping between
+        the two is not decided yet.
+
+  - id: q_by_status
+    theme: pipeline
+    question: How many activities are on track, delayed or not yet started, and how much funding do they carry?
+    variants:
+      - Which projects are delayed?
+    status: ready
+    answer:
+      metrics: [mapped_activities, total_funding_usd]
+      by: [status]
+      sort: {by: mapped_activities, descending: true}
+      view: bar
+      template: "Most activities are '{top.status}' ({top.mapped_activities} activities, {top.total_funding_usd})."
+    user_filters: all
+    caveats: [self_reported]
+
+  # ------------------------------------------------------------------------------------------------ corridor
+  - id: q_funding_within_radius
+    theme: corridor
+    question: How much corridor funding goes to districts near the railway?
+    variants:
+      - Funding within 50 km of the Lobito railway
+      - How much is invested along the line?
+    status: ready
+    slots: {radius_km: {default: 100, type: int, choices: [25, 50, 75, 100, 150, 200, 250, 300]}}
+    answer:
+      metrics: [corridor_funding_within_radius_usd, activities_within_radius]
+      by: []
+      params: {radius_km: "{radius_km}"}
+      view: kpi
+      template: >-
+        {activities_within_radius} activities have at least one district within {radius_km} km of the corridor
+        railway; their corridor funding is {corridor_funding_within_radius_usd}.
+    user_filters: all
+    caveats: [touching_districts, equal_split]
+    related: [q_people_in_zone, q_existing_vs_full_network]
+
+  - id: q_existing_vs_full_network
+    theme: corridor
+    question: What does the proposed Zambia link add, compared with the existing railway only?
+    variants:
+      - Existing line versus full corridor
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [corridor_funding_within_radius_usd, activities_within_radius]
+      by: []
+      compare:
+        - {label: "Full corridor incl. proposed Zambia link", params: {radius_km: "{radius_km}", network: corridor}}
+        - {label: "Existing railway only", params: {radius_km: "{radius_km}", network: existing}}
+      view: table
+      template: >-
+        Within {radius_km} km, districts near the full corridor (incl. the proposed Zambia link) carry
+        {row1.corridor_funding_within_radius_usd} of corridor funding from {row1.activities_within_radius} activities;
+        near the existing railway only, {row2.corridor_funding_within_radius_usd} from {row2.activities_within_radius}.
+    user_filters: all
+    caveats: [touching_districts]
+
+  - id: q_people_in_zone
+    theme: corridor
+    question: How many people live near the railway?
+    variants:
+      - Population within 100 km of the Lobito Corridor
+    status: ready
+    slots: {radius_km: {default: 100, type: int, choices: [25, 50, 75, 100, 150, 200, 250, 300]}}
+    answer:
+      metrics: [population_in_zone]
+      by: []
+      params: {radius_km: "{radius_km}"}
+      view: kpi
+      template: "{population_in_zone} people live within {radius_km} km of the corridor railway (exact zone total)."
+    user_filters: places
+    caveats: [worldpop_alpha]
+    related: [q_population_covered, q_people_in_zone_by_country]
+
+  - id: q_people_in_zone_by_country
+    theme: corridor
+    question: How many people live in districts touching the corridor zone, by country?
+    variants:
+      - Population near the railway in each country
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [population_within_radius]
+      by: [country]
+      params: {radius_km: "{radius_km}"}
+      sort: {by: population_within_radius, descending: true}
+      view: bar
+      template: "{top.country} has the most people in districts touching the {radius_km} km zone: {top.population_within_radius}."
+    user_filters: places
+    caveats: [touching_districts, worldpop_alpha]
+
+  - id: q_population_covered
+    theme: corridor
+    question: How many people live in districts where funded activities are located?
+    variants:
+      - How many people does the funding cover?
+      - Population reached by corridor investments
+    status: needs_metric
+    needs:
+      metrics:
+        - id: population_in_funded_districts
+          definition: >-
+            District grain: SUM(population) over districts whose allocated funding (r_funding, after the activity
+            filters) is > 0; also the district count. Optional radius param to limit to the zone.
+    caveats:
+      - >-
+        This is the population of the districts where activities are located, NOT the number of beneficiaries.
+        Districts come from the names in the form, so it is an upper bound on reach.
+      - worldpop_alpha
+      - equal_split
+
+  - id: q_funding_per_1000_by_country
+    theme: corridor
+    question: How much corridor funding is there per 1,000 people near the railway, by country?
+    variants:
+      - Funding per person in each country
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [funding_per_1000_people_within_radius]
+      by: [country]
+      params: {radius_km: "{radius_km}"}
+      sort: {by: funding_per_1000_people_within_radius, descending: true}
+      view: bar
+      template: "{top.country} has the highest corridor funding per 1,000 people in the {radius_km} km zone: {top.funding_per_1000_people_within_radius}."
+    user_filters: all
+    caveats: [equal_split, worldpop_alpha, touching_districts]
+    related: [q_gap_ranking]
+
+  - id: q_top_districts
+    theme: corridor
+    question: Which districts receive the most allocated corridor funding?
+    variants:
+      - Top districts by funding
+    status: ready
+    answer:
+      metrics: [allocated_funding_usd, mapped_activities]
+      by: [district]
+      sort: {by: allocated_funding_usd, descending: true}
+      top_n: 10
+      view: table
+      template: "{top.adm2_name} ({top.adm1_name}, {top.country_label}) receives the most allocated corridor funding: {top.allocated_funding_usd} from {top.mapped_activities} activities."
+    user_filters: all
+    caveats: [equal_split]
+
+  - id: q_funding_by_province
+    theme: corridor
+    question: How much funding goes to each province?
+    variants:
+      - Funding by province
+    status: ready
+    answer:
+      metrics: [total_funding_usd, mapped_activities]
+      by: [province]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "{top.province} has the most funding: {top.total_funding_usd} ({top.mapped_activities} activities)."
+    user_filters: all
+    caveats:
+      - >-
+        An activity selected in several provinces is counted in full in each, so provinces add up to more than the
+        total.
+
+  # ------------------------------------------------------------------------------------------------ gaps
+  - id: q_gap_ranking
+    theme: gaps
+    question: Which populous districts near the corridor get the least funding relative to their population?
+    variants:
+      - Where are the investment gaps?
+      - Under-funded districts
+    status: ready
+    slots:
+      radius_km: {default: 100, type: int}
+      gap_scope: {default: region, type: str, choices: [region, country]}
+    answer:
+      metrics: [gap_ratio, funding_per_person_usd, funding_shortfall_usd]
+      by: [adm2_code]
+      params: {radius_km: "{radius_km}", gap_scope: "{gap_scope}"}
+      dropna: [gap_ratio]
+      sort: {by: funding_shortfall_usd, descending: true}
+      top_n: 15
+      view: table
+      template: "{top.adm2_name} ({top.country_label}) has the largest shortfall against its population share: {top.funding_shortfall_usd} (gap ratio {top.gap_ratio})."
+    user_filters: all
+    caveats: [equal_split, worldpop_alpha]
+
+  - id: q_unfunded_populous
+    theme: gaps
+    question: Which districts near the railway have many people but no allocated funding?
+    variants:
+      - Districts left out
+    status: needs_metric
+    needs:
+      metrics:
+        - id: population_unfunded_districts
+          definition: "District grain, grouped by district: population of districts in R with allocated funding = 0."
+
+  - id: q_agency_alignment
+    theme: gaps
+    question: Whose funding is most aligned with where people live?
+    variants:
+      - Which agencies focus on populous areas?
+    status: needs_metric
+    needs:
+      metrics:
+        - id: population_weighted_gap_by_agency
+          definition: Per funding_group, the population-weighted mean gap ratio of the districts it funds.
+
+  # ------------------------------------------------------------------------------------------------ sectors
+  - id: q_by_sector
+    theme: sectors
+    question: Which sectors receive the most funding?
+    variants:
+      - Funding by sector
+    status: ready
+    answer:
+      metrics: [total_funding_usd, mapped_activities]
+      by: [sector]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "{top.sector} receives the most funding: {top.total_funding_usd} ({top.mapped_activities} activities)."
+    user_filters: all
+    caveats:
+      - "Sector is assigned by the team (data/manual-inputs), not asked in the form."
+
+  - id: q_sector_by_country
+    theme: sectors
+    question: Which sectors dominate in each country?
+    variants:
+      - Sector by country heatmap
+    status: ready
+    answer:
+      metrics: [total_funding_usd]
+      by: [sector, country]
+      sort: {by: total_funding_usd, descending: true}
+      view: table
+      template: "The largest sector-country pair is {top.sector} in {top.country}: {top.total_funding_usd}."
+    user_filters: all
+    caveats: ["Sector is assigned by the team, not asked in the form."]
+
+  - id: q_sector_near_rail
+    theme: sectors
+    question: Which sectors are invested near the railway?
+    variants:
+      - Sectors within 50 km of the line
+    status: ready
+    slots: {radius_km: {default: 50, type: int}}
+    answer:
+      metrics: [corridor_funding_within_radius_usd, activities_within_radius]
+      by: [sector]
+      params: {radius_km: "{radius_km}"}
+      sort: {by: corridor_funding_within_radius_usd, descending: true}
+      view: bar
+      template: "Within {radius_km} km, {top.sector} has the most corridor funding: {top.corridor_funding_within_radius_usd}."
+    user_filters: all
+    caveats: [touching_districts]
+
+  - id: q_by_intervention
+    theme: sectors
+    question: "What types of intervention are funded (investment, technical assistance, policy, analytics)?"
+    variants:
+      - Funding by intervention type
+    status: ready
+    answer:
+      metrics: [total_funding_usd, mapped_activities]
+      by: [intervention_type]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "{top.intervention_type} accounts for the most funding: {top.total_funding_usd}."
+    user_filters: all
+    caveats: ["'Other' answers are recoded by the team (data/manual-inputs)."]
+
+  # ------------------------------------------------------------------------------------------------ mining and energy
+  - id: q_mines_near_rail
+    theme: mining_energy
+    question: How many mines are near the railway?
+    variants:
+      - Mines within 50 km of the Lobito Corridor
+    status: ready
+    slots: {radius_km: {default: 50, type: int}}
+    answer:
+      metrics: [mines_within_radius]
+      by: []
+      params: {radius_km: "{radius_km}"}
+      view: kpi
+      template: "{mines_within_radius} mines and quarries are in districts touching the {radius_km} km zone (USGS, 2018)."
+    user_filters: places
+    caveats:
+      - touching_districts
+      - "USGS compilation, reference year 2018 (Zambia 2017); not a current mining register."
+
+  - id: q_mining_districts_grid
+    theme: mining_energy
+    question: Which mining districts have little transmission grid or are far from a substation?
+    variants:
+      - Mines without power
+    status: needs_layer
+    needs:
+      layers: [mines_count_usgs2021, grid_km_transmission, nearest_substation_km]
+
+  - id: q_energy_in_mining_districts
+    theme: mining_energy
+    question: How much energy-sector funding goes to districts with mines?
+    variants:
+      - Energy investment where the mines are
+    status: needs_layer
+    needs:
+      layers: [mines_count_usgs2021]
+      metrics:
+        - id: funding_in_districts_with_mines_usd
+          definition: "District grain: allocated funding (after filters, e.g. sector = Energy) in districts with mines_count > 0."
+
+  # ------------------------------------------------------------------------------------------------ access
+  - id: q_roads_in_zone
+    theme: access
+    question: How many km of major roads are within the corridor zone?
+    variants:
+      - Road network near the railway
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [road_km_major_in_zone, road_km_all_in_zone]
+      by: []
+      params: {radius_km: "{radius_km}"}
+      view: kpi
+      template: >-
+        Within {radius_km} km of the railway there are {road_km_major_in_zone} km of major roads and
+        {road_km_all_in_zone} km of all vehicle roads (OpenStreetMap).
+    user_filters: places
+    caveats: ["OpenStreetMap completeness varies: more mapped roads is not always more roads."]
+
+  - id: q_travel_time
+    theme: access
+    question: How many people near the corridor are more than 2 hours from a town or railway station?
+    variants:
+      - Accessibility of the corridor population
+    status: needs_layer
+    needs:
+      layers: ["travel time from the GRUFS friction surface (destinations to be chosen)"]
+
+  # ------------------------------------------------------------------------------------------------ agriculture / environment
+  - id: q_cropland_near_rail
+    theme: agri_env
+    question: How much cropland is near the railway, and how does it compare with agriculture funding?
+    variants:
+      - Agricultural potential along the corridor
+    status: needs_layer
+    needs:
+      layers: ["cropland share per district from ESA WorldCover (tiles already downloaded; needs a class-share builder)"]
+
+  - id: q_protected_areas
+    theme: agri_env
+    question: How much funding is in districts overlapping protected areas or flood-prone zones?
+    variants:
+      - Environmental risk exposure of investments
+    status: needs_data
+    needs:
+      data: "Protected areas (WDPA; check redistribution terms) and flood / drought hazard layers: no source chosen."
+
+  # ------------------------------------------------------------------------------------------------ data quality
+  - id: q_awaiting_validation
+    theme: data_quality
+    question: How many submissions are awaiting validation, and how much funding do they carry?
+    variants:
+      - What is not yet shown on the dashboard?
+    status: ready
+    answer:
+      metrics: [activities_awaiting_validation, funding_awaiting_validation_usd]
+      by: []
+      view: kpi
+      template: "{activities_awaiting_validation} submissions ({funding_awaiting_validation_usd}) are awaiting validation and are not shown."
+    user_filters: none
+    caveats: []
+
+  - id: q_national_vs_provincial
+    theme: data_quality
+    question: How much funding is national in scope versus in specific provinces?
+    variants:
+      - National projects versus provincial projects
+    status: ready
+    answer:
+      metrics: [total_funding_usd, mapped_activities]
+      by: [scope]
+      sort: {by: total_funding_usd, descending: true}
+      view: bar
+      template: "{top.scope}: {top.total_funding_usd} across {top.mapped_activities} activities."
+    user_filters: all
+    caveats: ["National projects normally have every province selected in the form, so on the map their funding is spread over all districts of the country."]
+
+  - id: q_unmatched_locations
+    theme: data_quality
+    question: Which activities could not be placed in a district?
+    variants:
+      - Location data problems
+    status: needs_data
+    needs:
+      data: >-
+        dq_unmatched_geography.csv exists in data/processed only (internal). Publish an aggregate count per country
+        in the bundle, or keep this question internal.
