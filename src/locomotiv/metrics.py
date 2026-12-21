@@ -24,7 +24,8 @@ import copy, re, sqlite3
 from pathlib import Path
 import pandas as pd
 import yaml
-from .config import METRICS_SPEC as DEFAULT_SPEC
+import numpy as np
+from .config import METRICS_SPEC as DEFAULT_SPEC, MIN_POP_GAP_RATIO
 DATE_COLS = ["start_date", "end_date", "submitted_at"]
 
 
@@ -33,6 +34,31 @@ def load_spec(path: Path = DEFAULT_SPEC) -> dict:
 
 
 ACTIVITY_FILTER = "activity_filter"     # {{activity_filter}}: activity predicate inside district-grain metrics
+
+
+def funding_gap(districts: pd.DataFrame, scope: str = "region", min_pop: float = MIN_POP_GAP_RATIO) -> pd.DataFrame:
+    """Funding gap ratio per district, from MetricEngine.district_table() rows (population, funding).
+
+    gap_ratio_i = (F_i / P_i) / (sum F / sum P) over the comparison area; scope "region" uses all districts in the
+    region, scope "country" only the districts of the same country. The totals include unrated districts.
+    gap_ratio_raw is set for every district with population; gap_ratio only where population >= min_pop.
+    shortfall_usd = P_i * (sum F / sum P) - F_i (positive = receives less than its population share).
+    Caveat: funding is an equal split over each activity's districts (adm2.py), so ratios are indicative.
+    """
+    df = districts.copy()
+    keys = ["country"] if scope == "country" else []
+    if keys:
+        f_tot = df.groupby(keys)["funding"].transform("sum")
+        p_tot = df.groupby(keys)["population"].transform("sum")
+    else:
+        f_tot, p_tot = df["funding"].sum(), df["population"].sum()
+    per_person = df["funding"] / df["population"].where(df["population"] > 0)
+    df["funding_per_person"] = per_person
+    df["gap_ratio_raw"] = per_person / (f_tot / p_tot)
+    df["rated"] = df["population"] >= min_pop
+    df["gap_ratio"] = df["gap_ratio_raw"].where(df["rated"])
+    df["shortfall_usd"] = df["population"] * (f_tot / p_tot) - df["funding"]
+    return df
 
 
 def _read(path: Path) -> pd.DataFrame:
@@ -279,3 +305,41 @@ class MetricEngine:
         rows = cur.fetchall()
         cols = [d[0] for d in cur.description]
         return pd.DataFrame(rows, columns=cols)
+
+    def district_table(self, filters=None, start_from=None, start_to=None, metric_params=None,
+                       metric: str = "funding_in_selected_districts_usd") -> pd.DataFrame:
+        """One row per district inside the selected region (rule, radius, network as in `metric`) that passes the
+        place filters: population (whole district, d_population) and funding allocated by the activities that pass
+        the activity filters (d_funding). Same fragments as the district-grain metrics, so the region and the
+        filters cannot drift from them. Used by funding_gap()."""
+        vals = self._resolve_params(metric, metric_params or {})
+        places = self.spec.get("places", {})
+        aw, af_params = self._activity_where(filters, start_from, start_to, skip=set(places))
+        af_sql = " AND ".join(aw) if aw else "1=1"
+        out_params: list = []
+        def bind(text: str) -> str:
+            def repl(match):
+                if match.group(0) == "{{" + ACTIVITY_FILTER + "}}":
+                    out_params.extend(af_params)
+                    return f"({af_sql})"
+                name = match.group(1)
+                if name not in vals:
+                    return match.group(0)
+                out_params.append(vals[name])
+                return "?"
+            return re.sub(r"\{\{" + ACTIVITY_FILTER + r"\}\}|:([A-Za-z_]\w*)", repl, self._expand(text))
+        select = bind("d.adm2_code AS adm2_code, d.adm2_name AS adm2_name, d.country_label AS country, "
+                      "{{d_population}} AS population, {{d_funding}} AS funding")
+        region = bind("{{in_region}}")
+        where, place_params = [], []
+        for dim, v in (filters or {}).items():
+            if dim not in places:
+                continue
+            v = list(v) if isinstance(v, (list, tuple, set)) else [v]
+            if v:
+                where.append(f'd.{places[dim]["column"]} IN ({",".join("?" * len(v))})')
+                place_params += v
+        sql = f"SELECT {select} FROM dim_adm2 d WHERE {region}" + "".join(f" AND {w}" for w in where) + " ORDER BY 1"
+        cur = self._con.execute(sql, out_params + place_params)
+        return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
+

@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from locomotiv import config as cfg
-from locomotiv.metrics import MetricEngine
+from locomotiv.metrics import MetricEngine, funding_gap
 
 PUB = cfg.PUBLIC_DIR
 if not (PUB / "adm2_layers.csv").exists() or not (PUB / "dim_adm2.csv").exists():
@@ -280,3 +280,49 @@ def test_mines_metric_matches_public_table(q):
     zm = set(dim.adm2_code[dim.country_label == "Zambia"])
     got = q.query(["mines_within_radius"], filters={"country": ["Zambia"]}, metric_params={"radius_km": 1e9}).iloc[0, 0]
     assert got == mines[mines.adm2_code.isin(zm)].mines_count_usgs2021.sum()
+
+
+# ---- funding gap ratio (district rows from MetricEngine.district_table, ratio in metrics.funding_gap) -------------
+def test_district_table_matches_pandas_region_and_funding(q):
+    dim, link, act = _csv("dim_adm2"), _csv("link_activity_adm2"), _csv("dim_activity")
+    sector = act.sector.dropna().sort_values().iloc[0]
+    rows = q.district_table(filters={"sector": [sector]}, metric_params={"radius_km": 100})
+    inside = dim[dim.dist_to_rail_km <= 100].set_index("adm2_code")
+    assert set(rows.adm2_code) == set(inside.index)
+    ok = set(act.activity_id[act.sector == sector])
+    f = link[link.activity_id.isin(ok)].groupby("adm2_code").funding_alloc_usd.sum()
+    got = rows.set_index("adm2_code")
+    assert got.funding.reindex(inside.index).fillna(0).values == pytest.approx(f.reindex(inside.index).fillna(0).values)
+    assert got.population.values == pytest.approx(
+        _csv("adm2_layers").set_index("adm2_code").population.reindex(got.index).values)
+
+
+def test_district_table_totals_equal_registry_metrics(q):
+    f = {"sector": [_csv("dim_activity").sector.dropna().sort_values().iloc[0]]}
+    params = {"radius_km": 175, "rule": "centroid"}
+    d = q.district_table(filters=f, metric_params=params)
+    reg = q.query(["population_within_radius", "funding_in_selected_districts_usd"], filters=f,
+                  metric_params=params).iloc[0]
+    assert d.population.sum() == pytest.approx(reg.population_within_radius, rel=1e-9)
+    assert d.funding.sum() == pytest.approx(reg.funding_in_selected_districts_usd, rel=1e-9)
+
+
+@pytest.mark.parametrize("scope", ["region", "country"])
+def test_gap_ratio_population_weighted_mean_is_one(q, scope):
+    d = q.district_table(metric_params={"radius_km": 100})
+    pos = funding_gap(d, scope=scope).query("population > 0")
+    groups = pos.groupby("country") if scope == "country" else [(None, pos)]
+    for _, grp in groups:
+        assert (grp.population * grp.gap_ratio_raw).sum() / grp.population.sum() == pytest.approx(1.0, rel=1e-9)
+
+
+def test_gap_ratio_not_rated_below_threshold_but_counted_in_totals(q):
+    d = q.district_table(metric_params={"radius_km": 100})
+    g = funding_gap(d)
+    assert (g.rated == (g.population >= cfg.MIN_POP_GAP_RATIO)).all()
+    assert g.loc[~g.rated, "gap_ratio"].isna().all()
+    assert g.loc[g.rated, "gap_ratio"].equals(g.loc[g.rated, "gap_ratio_raw"])
+    # the unrated (small) districts still enter the totals: the region ratio sums over every district
+    assert (~g.rated).any()  # the test is only meaningful if some district is below the threshold
+    assert g.shortfall_usd.sum() == pytest.approx(0.0, abs=1e-6)
+
