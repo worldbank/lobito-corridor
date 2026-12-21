@@ -437,5 +437,4 @@ layers:
       class: Class
       LocOpStat: Status
       OperateNam: Operator
-      source: Source
 

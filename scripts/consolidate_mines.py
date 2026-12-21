@@ -4,9 +4,12 @@ Sources (all kept, none dropped):
   usgs2004  USGS Open-File Report 2006-1135 via Data Basin (non-commercial terms)
   csv       'All Mines SSA_469.csv' (source unknown, commodity codes without codebook)
   usgs2021  USGS data release doi:10.5066/P97EQWXP, AFR_Mineral_Facilities (stated licence: USA.gov public domain label)
+  mrds      USGS Mineral Resources Data System, edition 2016-03-15 (use constraints "none"; no updates after 2011),
+            only the three target countries
 
 Output: data/geospatial/mining/consolidated/mines_consolidated.gpkg (layer "mines").
 Exploration and deposit points of the USGS 2021 release are not operations and are left out.
+MRDS records are occurrences and prospects as well as producers; their status is kept as recorded.
 
 Each record gets a shared schema, a class (mine, processing, other, not_given), its country from the
 WB ADM0 boundaries, and a ``dup_group`` id when it lies within 3 km of a record from another source,
@@ -27,6 +30,7 @@ MINING = ROOT / "data" / "geospatial" / "mining"
 PATH_2004 = MINING / "Mineral Operations of Africa and the Middle East" / "data" / "commonData\\Data0\\Mines_Africa_MiddleEast.shp"
 PATH_CSV = MINING / "All Mines SSA_469.csv"
 PATH_2021 = MINING / "usgs_africa_2021" / "Africa_GIS.gdb"
+PATH_MRDS = MINING / "usgs_mrds" / "mrds.csv"
 PATH_ADM0 = ROOT / "data" / "geospatial" / "admin" / "WB_GAD_ADM0.geojson"
 OUT = MINING / "consolidated" / "mines_consolidated.gpkg"
 
@@ -45,6 +49,9 @@ CLASS_2021 = {"Mines and Quarries": "mine", "Mineral Processing Plants": "proces
               "Oil and Gas Refineries and (or) Petrochemical Complexes": "processing",
               "Oil and Gas Fields": "other", "Brine": "other"}
 CSV_PROCESSING = re.compile(r"(?i)cement|lafarge|plant|smelter|refinery|\bSTL\b")
+MRDS_COUNTRIES = {"Angola", "Congo (Kinshasa)", "Zambia"}   # MRDS country names for the three target countries
+CLASS_MRDS = {"Producer": "mine", "Past Producer": "mine", "Plant": "processing",
+              "Occurrence": "other", "Prospect": "other", "Unknown": "not_given"}
 
 
 def _tokens(name):
@@ -88,6 +95,18 @@ def load_2021():
     }, geometry=gpd.points_from_xy(g["Longitude"], g["Latitude"]), crs="EPSG:4326")
 
 
+def load_mrds():
+    df = pd.read_csv(PATH_MRDS, low_memory=False)
+    df = df[df["country"].isin(MRDS_COUNTRIES) & df["latitude"].notna() & df["longitude"].notna()]
+    cls = df["dev_stat"].map(CLASS_MRDS).fillna("not_given")
+    return gpd.GeoDataFrame({
+        "source": "mrds", "source_id": df["dep_id"].astype(str), "name": df["site_name"],
+        "source_country": df["country"], "commodity": df["commod1"], "class": cls,
+        "status": df["dev_stat"], "operator": None, "reference_year": None,
+        "licence_group": "usgs_mrds_no_constraints",
+    }, geometry=gpd.points_from_xy(df["longitude"], df["latitude"]), crs="EPSG:4326")
+
+
 def flag_duplicates(gdf):
     """Union-find over cross-source pairs within DUP_KM sharing a distinctive name word and a compatible class."""
     xy = np.radians(np.column_stack([gdf.geometry.y, gdf.geometry.x]))
@@ -121,7 +140,7 @@ def flag_duplicates(gdf):
 
 
 def main():
-    parts = [load_2004(), load_csv(), load_2021()]
+    parts = [load_2004(), load_csv(), load_2021(), load_mrds()]
     gdf = gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), geometry="geometry", crs="EPSG:4326")
     # source_id is not unique in the USGS 2021 release (same FeatureUID on several facilities), so number rows within each source.
     seq = gdf.groupby(["source", "source_id"]).cumcount()
