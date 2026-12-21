@@ -29,11 +29,26 @@ def test_registry_schema():
     assert L.validate(REG) == []
     assert tuple(REG["builders"]) == L.BUILDERS                     # the fixed list, documented in the yaml
     assert {l["builder"] for l in REG["layers"]} <= set(L.BUILDERS)
-    mines = [l for l in REG["layers"] if l["id"].startswith("mines") or l["id"] == "nearest_mine_km"]
+    usgs2021 = {"mines_count_usgs2021", "mines_usgs2021"}           # publishable: USGS 2021 release, public domain
+    mines = [l for l in REG["layers"] if (l["id"].startswith("mines") or l["id"] == "nearest_mine_km")
+             and l["id"] not in usgs2021]
     assert mines and not any(l["publishable"] for l in mines)        # licences not confirmed
     assert all("not a current register" in l["label"] or l["id"] == "nearest_mine_km" for l in mines)
     assert "alpha" in L.by_id(REG)["population"]["description"].lower()
     assert "R2024B" in L.by_id(REG)["population"]["notes"]
+
+
+def test_layer_key_validated_on_points_vector_only():
+    import copy
+    ok = copy.deepcopy(REG)
+    assert ok["datasets"]["mines_usgs2021"]["layer"] == "AFR_Mineral_Facilities"
+    assert L.validate(ok) == []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["mines_usgs2021"]["layer"] = ""                 # must be a non-empty string
+    assert L.validate(bad) != []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["tmp_polygons"] = {"type": "polygons_vector", "path": "x", "layer": "y"}
+    assert any("layer" in e for e in L.validate(bad))              # only points_vector may set it
 
 
 def test_registry_inputs_exist():

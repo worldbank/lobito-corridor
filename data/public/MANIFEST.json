@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 1230,
-      "sha256": "ca7692d3902741c37ee7d071e0d63f92171cf62b7a78f1e46433893125ab47c2",
+      "bytes": 2292,
+      "sha256": "9ef4aba7d8e8851d4a2827aafcf7797ef3fc628cc58970f4da795f87aa23f0f3",
       "layer_ids": []
     },
     {
@@ -15,15 +15,16 @@
     },
     {
       "file": "adm2_layers.csv",
-      "bytes": 76044,
-      "sha256": "2523212372f766856a7518d2eab1a24dc0ac8a67db17247e6c7cd7107646c582",
+      "bytes": 77389,
+      "sha256": "ccd673b264c59b9eee2f7e9f75dd6922a9201318ec9de3a5aec20887abeec37f",
       "layer_ids": [
         "population",
         "population_density",
         "road_km_all",
         "road_density_all",
         "road_km_major",
-        "road_density_major"
+        "road_density_major",
+        "mines_count_usgs2021"
       ]
     },
     {
@@ -83,6 +84,14 @@
       "bytes": 339076,
       "sha256": "b9b0400926ed7d07266e94c3edf265d03bc25b4aafe92f17ab8b174ed97c8bab",
       "layer_ids": []
+    },
+    {
+      "file": "overlay_mines_usgs2021.geojson",
+      "bytes": 150473,
+      "sha256": "724dcc831a94360c4213d5ac2fc5d84b44eafaf63f05ff7dbbab68bb364b0e8f",
+      "layer_ids": [
+        "mines_usgs2021"
+      ]
     },
     {
       "file": "overlay_roads_major.geojson",

@@ -68,6 +68,14 @@ def validate(reg: dict) -> list[str]:
             errs.append(f"{lid}: unknown dataset {ds!r}")
         if l["kind"] == "overlay" and l["builder"] != "vector_overlay":
             errs.append(f"{lid}: overlays use the vector_overlay builder")
+        if "tooltip" in l and not isinstance(l["tooltip"], bool):
+            errs.append(f"{lid}: tooltip must be true or false")
+        tf = l.get("tooltip_fields")
+        if tf is not None and (not isinstance(tf, dict) or not all(isinstance(v, str) for v in tf.values())):
+            errs.append(f"{lid}: tooltip_fields must map raw field names to label strings")
+    for name, ds in datasets.items():
+        if "layer" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["layer"], str) or not ds["layer"]):
+            errs.append(f"dataset {name}: layer must be a non-empty string on a points_vector dataset")
     return errs
 
 

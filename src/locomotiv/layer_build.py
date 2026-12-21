@@ -92,7 +92,7 @@ def points(ctx: Ctx, name: str) -> gpd.GeoDataFrame:
             df = pd.read_csv(_path(ds["path"]), encoding="utf-8-sig")
             g = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df[ds["x"]], df[ds["y"]]), crs=4326)
         else:
-            g = pyogrio.read_dataframe(_path(ds["path"])).to_crs(4326)
+            g = pyogrio.read_dataframe(_path(ds["path"]), layer=ds.get("layer")).to_crs(4326)   # layer: None = default
         g = g[ds["keep_fields"] + ["geometry"]].copy()
         for col, vals in (ds.get("placeholders") or {}).items():
             g[col] = g[col].where(~g[col].isin(vals), None)          # placeholders -> missing

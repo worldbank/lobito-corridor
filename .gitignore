@@ -22,6 +22,7 @@ data/staging/
 data/geospatial/**
 !data/geospatial/**/
 !data/geospatial/*/SOURCES.md
+!data/geospatial/*/*/SOURCES.md
 
 # Power BI answer key: the workbook stays local (snapshot_ids CSV etc. remain trackable)
 data/from-power-bi/*.xlsx
