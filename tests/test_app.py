@@ -3,6 +3,7 @@
     uv run pytest tests/test_app.py
 """
 from __future__ import annotations
+import json
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,11 @@ import pytest
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from locomotiv import config as cfg  # noqa: E402
+from locomotiv import config as cfg, layers as L  # noqa: E402
 from locomotiv.formatting import fmt_value  # noqa: E402
 from locomotiv.metrics import MetricEngine  # noqa: E402
+
+REG = L.load_registry()
 
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 PAGES = ["Overview", "Funding", "Sector", "Activities", "Map", "Key Actions"]
@@ -53,6 +56,48 @@ def test_map_controls():
                 at.radio(key="m_network").set_value(network)
                 at.run()
                 assert not at.exception, (radius, rule, network, [e.message for e in at.exception])
+
+
+def _deck_layers(at):
+    return json.loads(at.get("deck_gl_json_chart")[0].proto.json)["layers"]
+
+
+def test_colour_is_radio_not_selectbox():
+    at = run("Map")
+    assert not any(s.key == "l_colour" for s in at.sidebar.selectbox)
+    radio = at.sidebar.radio(key="l_colour")
+    dvars = L.layers(REG, "district_variable", publishable=True)
+    assert len(radio.options) == 1 + len(dvars)
+    assert "Allocated corridor funding" in radio.options
+    radio.set_value("population")
+    at.run()
+    assert not at.exception
+    assert any(s.value == "Colour districts by" for s in at.sidebar.subheader)
+    assert any(s.value == "Overlays" for s in at.sidebar.subheader)
+
+
+def test_district_tooltip_has_key_numbers():
+    at = run("Map")
+    districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
+    tip = next(f["properties"]["tip"] for f in districts["data"]["features"]
+               if f["properties"]["tip"].startswith("<b>Kitwe</b>"))
+    by_id = L.by_id(REG)
+    for layer_id in ("population", "population_density", "mines_count_usgs2021"):
+        assert by_id[layer_id]["label"] in tip, layer_id
+    assert "Activities (by municipality named in KoBo): " in tip
+    assert "In selected region:" in tip and "Distance to rail:" in tip
+
+
+def test_mine_points_have_friendly_tooltip_and_sit_above_districts():
+    at = run("Map")
+    at.sidebar.checkbox(key="l_ov_mines_usgs2021").check()
+    at.run()
+    ids = [l["id"] for l in _deck_layers(at)]
+    assert ids.index("districts") < ids.index("overlay_mines_usgs2021") < ids.index("rail")
+    mines = next(l for l in _deck_layers(at) if l["id"] == "overlay_mines_usgs2021")
+    tip = mines["data"]["features"][0]["properties"]["tip"]
+    assert tip.startswith("<b>") and "FeatureUID" not in tip and "LocOpStat" not in tip
+    assert "Class:" in tip or "Commodity:" in tip
 
 
 @pytest.mark.parametrize("filters", [

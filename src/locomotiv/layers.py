@@ -70,9 +70,13 @@ def validate(reg: dict) -> list[str]:
             errs.append(f"{lid}: overlays use the vector_overlay builder")
         if "tooltip" in l and not isinstance(l["tooltip"], bool):
             errs.append(f"{lid}: tooltip must be true or false")
+        if l.get("tooltip") and l["kind"] != "district_variable":
+            errs.append(f"{lid}: tooltip applies to district_variable layers only")
         tf = l.get("tooltip_fields")
         if tf is not None and (not isinstance(tf, dict) or not all(isinstance(v, str) for v in tf.values())):
             errs.append(f"{lid}: tooltip_fields must map raw field names to label strings")
+        if tf is not None and l["kind"] != "overlay":
+            errs.append(f"{lid}: tooltip_fields applies to overlay layers only")
     for name, ds in datasets.items():
         if "layer" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["layer"], str) or not ds["layer"]):
             errs.append(f"dataset {name}: layer must be a non-empty string on a points_vector dataset")

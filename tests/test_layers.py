@@ -38,6 +38,23 @@ def test_registry_schema():
     assert "R2024B" in L.by_id(REG)["population"]["notes"]
 
 
+def test_tooltip_fields_validated():
+    import copy
+    def layer(reg, lid):
+        return next(l for l in reg["layers"] if l["id"] == lid)
+    ok = copy.deepcopy(REG)
+    assert L.validate(ok) == []
+    bad = copy.deepcopy(REG)
+    layer(bad, "mines_usgs2021")["tooltip_fields"]["commodity"] = 3            # labels must be strings
+    assert any("tooltip_fields" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    layer(bad, "population")["tooltip"] = "yes"                                 # must be a boolean
+    assert any("tooltip must be" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    layer(bad, "mines_usgs2021")["tooltip"] = True                              # overlays cannot use tooltip
+    assert any("district_variable" in e for e in L.validate(bad))
+
+
 def test_layer_key_validated_on_points_vector_only():
     import copy
     ok = copy.deepcopy(REG)
@@ -133,9 +150,9 @@ def _map(monkeypatch, draft: bool):
 def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
     values = ["funding"] + [l["id"] for l in L.visible_layers(REG, "district_variable", draft)]
-    assert len(at.sidebar.selectbox(key="l_colour").options) == len(values)
+    assert len(at.sidebar.radio(key="l_colour").options) == len(values)
     for v in values:
-        at.sidebar.selectbox(key="l_colour").set_value(v)
+        at.sidebar.radio(key="l_colour").set_value(v)
         for l in L.visible_layers(REG, "overlay", draft):
             at.sidebar.checkbox(key=f"l_ov_{l['id']}").check()
         at.run()
@@ -163,7 +180,7 @@ def test_app_shows_draft_badge_with_env(monkeypatch):
     at = _map(monkeypatch, draft=True)
     assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
     draft = [l for l in L.layers(REG, "district_variable", publishable=False)][0]
-    at.sidebar.selectbox(key="l_colour").set_value(draft["id"])
+    at.sidebar.radio(key="l_colour").set_value(draft["id"])
     at.run()
     assert any(L.DRAFT_BADGE in e.value for e in at.error)              # badge on the map page too
     assert any(L.DRAFT_BADGE in m.value for m in at.markdown)           # and in the legend

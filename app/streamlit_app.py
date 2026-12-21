@@ -377,12 +377,17 @@ def overlay_layer(layer: dict) -> pdk.Layer:
     st_ = layer.get("style", {})
     gj = geojson(overlay_path(layer).name, overlay_path(layer).parent)
     if "point_radius_px" in st_:
+        labels = layer.get("tooltip_fields")
         feats = []
         for f in gj["features"]:
             pr = f["properties"]
             tip = [f"<b>{html.escape(str(pr.get('name')))}</b>{'  [DRAFT]' if not layer['publishable'] else ''}"]
-            tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in pr.items()
-                    if k not in ("name", "licence", "geometry") and v not in (None, "", "None", "nan")]
+            if labels:          # friendly labels, in registry order; only fields with a value
+                rows = [(lab, pr.get(raw)) for raw, lab in labels.items()]
+            else:               # no tooltip_fields: every field, raw names (as before)
+                rows = [(k, v) for k, v in pr.items() if k not in ("name", "licence", "geometry")]
+            tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in rows
+                    if pd.notna(v) and v not in ("", "None", "nan")]
             feats.append({**f, "properties": {"tip": "<br>".join(tip)}})
         return pdk.Layer("GeoJsonLayer", fc(feats), id=f"overlay_{layer['id']}", pickable=True, filled=True,
                          stroked=False, point_type=pdk.types.String("circle"), get_fill_color=st_["point_color"],
@@ -509,11 +514,15 @@ def page_map():
     values = layer_values()
     dvars = [l for l in L.visible_layers(reg, "district_variable") if l["id"] in values.columns]
     ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None]
-    st.sidebar.subheader("Layers")
     tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
-    colour_by = st.sidebar.selectbox("Colour districts by", ["funding"] + [l["id"] for l in dvars], key="l_colour",
-                                     format_func=lambda k: "Allocated corridor funding" if k == "funding"
-                                     else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
+    st.sidebar.subheader("Colour districts by")
+    colour_by = st.sidebar.radio("Colour districts by", ["funding"] + [l["id"] for l in dvars], key="l_colour",
+                                 label_visibility="collapsed",
+                                 format_func=lambda k: "Allocated corridor funding" if k == "funding"
+                                 else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
+    st.sidebar.caption("Hover over a district to see its key numbers (population, density, mines, road length) "
+                       "whichever variable is coloured.")
+    st.sidebar.subheader("Overlays")
     shown_ovls = [l for l in ovls if st.sidebar.checkbox(l["label"] + tag(l), value=l["default_visible"],
                                                           key=f"l_ov_{l['id']}")]
     var = None if colour_by == "funding" else L.by_id(reg)[colour_by]
@@ -531,6 +540,8 @@ def page_map():
         series = values[var["id"]]
         scale = VarScale(series, var["scale"])
     feats, selected = [], []
+    # Registry variables shown in every district tooltip, plus the coloured one (once, in bold)
+    tip_vars = [l for l in dvars if l.get("tooltip") or l["id"] == colour_by]
     for f in base["features"]:
         p = f["properties"]
         code = p["adm2_code"]
@@ -538,13 +549,18 @@ def page_map():
         n = int(alloc.mapped_activities.get(code, 0)) if len(alloc) else 0
         sel = code in region
         dist = p["dist_to_rail_existing_km" if network == "existing" else "dist_to_rail_km"]
-        tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})",
-               f"Allocated corridor funding: {fmt_usd(v)}", f"Activities: {n}",
-               f"In region: {'yes' if sel else 'no'}", f"Distance to rail: {dist:.0f} km"]
+        tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})"]
+        for l in tip_vars:
+            x = values[l["id"]].get(code)
+            shown = "no data" if x is None or pd.isna(x) else f"{fmt_value(x, l['format'])} {html.escape(l['units'])}"
+            text = f"{html.escape(l['label'])}{tag(l)}: {shown}"
+            tip.append(f"<b>{text}</b>" if l["id"] == colour_by else text)
+        funding = f"Allocated corridor funding: {fmt_usd(v)}"
+        tip.append(f"<b>{funding}</b>" if colour_by == "funding" else funding)
+        tip += [f"Activities (by municipality named in KoBo): {n}", f"Distance to rail: {dist:.0f} km",
+                f"In selected region: {'yes' if sel else 'no'}"]
         if var is not None:
-            x = series.get(code)
-            tip.append(f"<b>{html.escape(var['label'])}{tag(var)}</b>: {fmt_value(x, var['format'])} {html.escape(var['units'])}")
-            fill = scale.colour(x)
+            fill = scale.colour(series.get(code))
         else:
             fill = _fill(v, vmax)
         feats.append({"type": "Feature", "geometry": f["geometry"], "properties": {"tip": "<br>".join(tip), "fill": fill}})

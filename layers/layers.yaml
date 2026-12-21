@@ -17,6 +17,10 @@
 #   style            overlays only: line_color / line_width_px or point_color / point_radius_px
 #   layer            optional, datasets of type points_vector only: the layer name inside a multi-layer
 #                    file (GeoPackage / geodatabase), passed to pyogrio. Omit it for single-layer files.
+#   tooltip          optional, district_variable only (default false): show the value in every district's
+#                    hover tooltip, not only when it is the coloured variable.
+#   tooltip_fields   optional, overlays only: mapping raw field -> friendly label for the point tooltip.
+#                    Only fields with a value are shown; without it every field is shown.
 
 builders: [raster_zonal_sum, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, vector_overlay]
 
@@ -147,6 +151,7 @@ layers:
   - id: population
     label: Population (2025)
     kind: district_variable
+    tooltip: true
     builder: raster_zonal_sum
     inputs: {dataset: worldpop_2025, per_country: true}
     units: people
@@ -168,6 +173,7 @@ layers:
   - id: population_density
     label: Population density (2025)
     kind: district_variable
+    tooltip: true
     builder: ratio_of_two_variables
     inputs: {numerator: population, denominator: area_km2}
     units: people per km²
@@ -217,6 +223,7 @@ layers:
   - id: road_km_major
     label: Road length, major roads
     kind: district_variable
+    tooltip: true
     builder: vector_length_by_class
     inputs: {dataset: osm_roads, classes: *major_roads}
     units: km
@@ -390,6 +397,7 @@ layers:
   - id: mines_count_usgs2021
     label: Mines and quarries (USGS 2021, reference year 2017-2018, not a current register)
     kind: district_variable
+    tooltip: true
     builder: point_count
     inputs: {dataset: mines_usgs2021, classes: [mine]}
     units: mines
@@ -424,11 +432,10 @@ layers:
     default_visible: false
     publishable: true
     style: {point_color: [120, 60, 160, 220], point_radius_px: 4}
-    tooltip_fields:
-      FeatureNam: Name
-      DsgAttr02: Commodity
-      FeatureTyp: Facility type
+    tooltip_fields:                    # raw property -> label; the bold name line comes from `name`
+      commodity: Commodity
+      class: Class
       LocOpStat: Status
       OperateNam: Operator
-      DsgAttr06: Reference year
+      source: Source
 
