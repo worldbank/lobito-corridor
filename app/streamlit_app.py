@@ -1,0 +1,594 @@
+"""LoCoMOTIV dashboard (Streamlit).
+
+    uv sync --extra app            (add --extra geo if you also rebuild the geography)
+    uv run streamlit run app/streamlit_app.py
+
+Rules this file follows
+* reads ONLY data/public/ (config.PUBLIC_DIR) - build it with scripts/build_public_bundle.py --approved-only;
+  with LOCOMOTIV_SHOW_DRAFT=1 it also reads data/staging/ (draft layers, shown with a "Draft" badge). Never
+  data/processed, data/raw-downloads or data/from-power-bi.
+* map layers come from the registry (layers/layers.yaml): adding a layer needs no change here
+* every number comes from MetricEngine / metrics/metrics.yaml; chart code only reshapes, orders and colours
+* no geopandas at runtime: GeoJSON is read with json
+"""
+from __future__ import annotations
+import html
+import json
+import math
+from datetime import date
+
+import pandas as pd
+import plotly.express as px
+import pydeck as pdk
+import streamlit as st
+
+from locomotiv import config as cfg, layers as L
+from locomotiv.formatting import fmt_int, fmt_usd, fmt_value
+from locomotiv.metrics import MetricEngine
+from pydeck.bindings.json_tools import serialize
+
+DATA = cfg.PUBLIC_DIR                      # the only data folder this app reads ...
+STAGING = cfg.STAGING_DIR                  # ... plus this one, and only when LOCOMOTIV_SHOW_DRAFT=1 (draft layers)
+PAGES = ["Overview", "Funding", "Sector", "Activities", "Map", "Key Actions"]
+TOTAL = "total_funding_usd"                # shown as "Total allocated funding"
+CORRIDOR = "corridor_funding_usd"          # shown as "Corridor funding" (Annual Investment only)
+MONEY_LABEL = {TOTAL: "Total allocated funding (USD)", CORRIDOR: "Corridor funding (USD)"}
+FILTERS = [("country", "Country", "f_country"), ("province", "Province", "f_province"),
+           ("funding_group", "Funding agency", "f_agency"), ("sector", "Sector", "f_sector"),
+           ("status", "Status", "f_status")]
+RULES = {"polygon": "any part of the district within R km",
+         "centroid": "district centroid within R km",
+         "area_share": "at least 50% of the district's area within R km"}
+NETWORKS = {"corridor": "Corridor railway incl. proposed Zambia link", "existing": "Existing corridor railway only"}
+COUNTRIES = ["Angola", "DRC", "Zambia"]
+
+class CompactDeck(pdk.Deck):
+    """pydeck pretty-prints its JSON (indent=2), which made the map spec ~19 MB instead of ~4 MB per rerun."""
+    def to_json(self):
+        return serialize(self, compact=True)
+
+
+st.set_page_config(page_title="LoCoMOTIV - Lobito Corridor", layout="wide")
+
+
+# ---- data & engine --------------------------------------------------------------------------------
+def data_version() -> tuple:
+    """Changes whenever metrics.yaml or a file in data/public/ changes, so a running server picks up a rebuilt
+    bundle or new metric definitions on the next rerun instead of serving a stale cached engine."""
+    files = [cfg.METRICS_SPEC, cfg.LAYERS_SPEC] + sorted(p for p in DATA.iterdir() if p.is_file())
+    if L.show_draft() and STAGING.exists():
+        files += sorted(p for p in STAGING.iterdir() if p.is_file())
+    return tuple((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in files)
+
+
+@st.cache_resource(show_spinner="Loading data ...", max_entries=1)
+def shared_engine(version: tuple) -> MetricEngine:
+    # loaded once per data version, shared by all sessions; draft tables (data/staging) only with LOCOMOTIV_SHOW_DRAFT=1
+    return MetricEngine.from_dir(DATA, extra_dirs=[STAGING] if L.show_draft() and STAGING.exists() else [])
+
+
+def engine() -> MetricEngine:
+    v = data_version()
+    if st.session_state.get("engine_version") != v:   # one DuckDB cursor per browser session (and data version)
+        st.session_state.engine = shared_engine(v).for_session()
+        st.session_state.engine_version = v
+    return st.session_state.engine
+
+
+def geojson(name: str, folder=None) -> dict:
+    p = (folder or DATA) / name
+    return _geojson(str(p), p.stat().st_mtime_ns)
+
+
+@st.cache_data(show_spinner=False, max_entries=12)
+def _geojson(path: str, mtime_ns: int) -> dict:
+    return json.loads(open(path, encoding="utf-8").read())
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _csv(path: str, mtime_ns: int) -> pd.DataFrame:
+    return pd.read_csv(path, encoding="utf-8-sig")
+
+
+def registry() -> dict:
+    return _registry(cfg.LAYERS_SPEC.stat().st_mtime_ns)
+
+
+@st.cache_data(show_spinner=False, max_entries=2)
+def _registry(mtime_ns: int) -> dict:
+    return L.load_registry()
+
+
+def layer_values() -> pd.DataFrame:
+    """District variables from the registry: public adm2_layers.csv (+ staging drafts with LOCOMOTIV_SHOW_DRAFT=1)."""
+    frames = []
+    for folder, name in ((DATA, L.DISTRICT_PUBLIC), (STAGING, L.DISTRICT_DRAFT)):
+        p = folder / name
+        if p.exists() and (folder == DATA or L.show_draft()):
+            frames.append(_csv(str(p), p.stat().st_mtime_ns).set_index("adm2_code"))
+    return pd.concat(frames, axis=1) if frames else pd.DataFrame()
+
+
+def overlay_path(layer: dict):
+    folder = DATA if layer["publishable"] else STAGING
+    if not layer["publishable"] and not L.show_draft():
+        return None
+    p = folder / L.overlay_file(layer)
+    return p if p.exists() else None
+
+
+def buffer_feature(network: str, radius: int) -> dict:
+    gj = geojson("rail_buffers.geojson" if network == "corridor" else "rail_buffers_existing.geojson")
+    feats = [f for f in gj["features"] if int(f["properties"]["radius_km"]) == int(radius)]
+    return {"type": "FeatureCollection", "features": feats}
+
+
+# ---- helpers ----------------------------------------------------------------------------------------
+def query(metrics, by=(), **kw) -> pd.DataFrame:
+    """MetricEngine query with the sidebar filters applied."""
+    ctx = st.session_state.ctx
+    return engine().query(list(metrics), by=list(by), filters=ctx["filters"],
+                          start_from=ctx["start_from"], start_to=ctx["start_to"], **kw)
+
+
+def label(metric: str) -> str:
+    return MONEY_LABEL.get(metric) or engine().metrics[metric]["label"]
+
+
+def definitions(metrics: list[str], extra: str = "") -> None:
+    with st.expander("How these numbers are defined"):
+        for m in metrics:
+            spec = engine().metrics[m]
+            shown = MONEY_LABEL.get(m)
+            st.markdown(f"**{shown or spec['label']}**" + (f"  (metrics.yaml: *{spec['label']}*)" if shown else "")
+                        + f"  \n`{m}` - format: {spec.get('format', '-')}"
+                        + (f"  \n{spec['note']}" if spec.get("note") else ""))
+        st.markdown("Filters: an activity selected in several provinces is counted **once** (filters use EXISTS, "
+                    "not a join). Start-date range filters on the activity's start date." + (f"  \n{extra}" if extra else ""))
+
+
+def bar(df, x, y, title, color=None, orientation="v", order=None, money=True):
+    fig = px.bar(df, x=x, y=y, color=color, title=title, orientation=orientation,
+                 category_orders=order or {}, text_auto=False)
+    fig.update_layout(margin=dict(l=10, r=10, t=40, b=10), legend_title_text="")
+    if money:
+        (fig.update_xaxes if orientation == "h" else fig.update_yaxes)(tickprefix="$", tickformat="~s")
+    st.plotly_chart(fig, width="stretch")
+
+
+# ---- sidebar ------------------------------------------------------------------------------------
+def awaiting_validation_line() -> str | None:
+    """'N activities ($X) awaiting validation, not shown' - 'Not set' submissions, counted on ALL data from the bundle's
+    summary_validation_status table (aggregates only). Unfiltered by design; None if the table is absent."""
+    try:
+        r = engine().query(["activities_awaiting_validation", "funding_awaiting_validation_usd"]).iloc[0]
+    except ValueError:                       # bundle built before summary_validation_status existed
+        return None
+    n = 0 if pd.isna(r.activities_awaiting_validation) else int(r.activities_awaiting_validation)
+    if n == 0:
+        return None
+    return (f"{n} {'activity' if n == 1 else 'activities'} ({fmt_usd(r.funding_awaiting_validation_usd)}) "
+            "awaiting validation, not shown")
+
+
+
+def sidebar() -> str:
+    q = engine()
+    st.sidebar.title("LoCoMOTIV")
+    page = st.sidebar.radio("Page", PAGES, key="page")
+    statuses = q.distinct("validation_status")
+    n_all = int(q.query(["mapped_activities"]).iloc[0, 0])
+    if statuses == ["Approved"]:
+        st.sidebar.info(f"{n_all} activities · approved submissions only")
+    else:
+        st.sidebar.warning(f"{n_all} activities · includes non-approved submissions ({', '.join(map(str, statuses))})")
+    if L.show_draft():
+        st.sidebar.error(f"**{L.DRAFT_BADGE}**: draft layers (LOCOMOTIV_SHOW_DRAFT=1) are loaded from data/staging/.")
+    pending = awaiting_validation_line()
+    if pending:
+        st.sidebar.caption(pending)
+    st.sidebar.subheader("Filters")
+    filters = {}
+    for dim, lab, key in FILTERS:
+        sel = st.sidebar.multiselect(lab, q.distinct(dim), key=key)
+        if sel:
+            filters[dim] = sel
+    bounds = q.query(["activity_start_date", "activity_end_date"]).iloc[0]
+    lo, hi = date.fromisoformat(bounds.activity_start_date), date.fromisoformat(bounds.activity_end_date)
+    rng = st.sidebar.date_input("Start date range", value=(lo, hi), min_value=lo, max_value=hi, key="f_dates")
+    start_from = start_to = None
+    if isinstance(rng, (tuple, list)) and len(rng) == 2:          # only filter when narrowed (keeps undated rows otherwise)
+        start_from = rng[0] if rng[0] > lo else None
+        start_to = rng[1] if rng[1] < hi else None
+    st.session_state.ctx = {"filters": filters, "start_from": start_from, "start_to": start_to}
+    n = int(query(["mapped_activities"]).iloc[0, 0])
+    st.sidebar.caption(f"{n} of {n_all} activities match the filters.")
+    return page
+
+
+# ---- pages ----------------------------------------------------------------------------------------
+def page_overview():
+    st.header("Overview")
+    kpi_metrics = ["mapped_activities", "activities_under_implementation", "activities_approved",
+                   "activities_preparation", "activities_pre_concept", TOTAL]
+    k = query(kpi_metrics).iloc[0]
+    cols = st.columns(6)
+    for c, (m, lab) in zip(cols, [("mapped_activities", "Mapped activities"),
+                                  ("activities_under_implementation", "Under implementation"),
+                                  ("activities_approved", "Approved"), ("activities_preparation", "Preparation"),
+                                  ("activities_pre_concept", "Pre-concept"), (TOTAL, "Total allocated funding")]):
+        c.metric(lab, fmt_value(k[m], engine().metrics[m].get("format")))
+    a, b = st.columns(2)
+    with a:
+        bar(query([TOTAL], by=["country"]), "country", TOTAL, "Total allocated funding by country",
+            order={"country": COUNTRIES})
+    with b:
+        bar(query([TOTAL, "mapped_activities"], by=["stage"]), "stage", TOTAL,
+            "Pipeline maturity: total allocated funding by stage", order={"stage": cfg.STAGE_ORDER})
+    a, b = st.columns(2)
+    with a:
+        bar(query(["mapped_activities"], by=["country"]), "country", "mapped_activities", "Activities by country",
+            order={"country": COUNTRIES}, money=False)
+    with b:
+        df = query([TOTAL], by=["intervention_type"]).sort_values(TOTAL)
+        bar(df, TOTAL, "intervention_type", "Total allocated funding by primary intervention", orientation="h")
+    df = query(["mapped_activities"], by=["status"])
+    fig = px.pie(df, names="status", values="mapped_activities", hole=0.5, title="Status of activities",
+                 category_orders={"status": cfg.STATUS_ORDER})
+    st.plotly_chart(fig, width="stretch")
+    definitions(kpi_metrics + ["activities_awaiting_validation", "funding_awaiting_validation_usd"])
+
+
+def page_funding():
+    st.header("Funding")
+    df = query([TOTAL], by=["funding_group", "country"])
+    bar(df, "funding_group", TOTAL, "Total allocated funding by financing agency and country", color="country",
+        order={"country": COUNTRIES})
+    df = query([CORRIDOR], by=["start_year", "funding_group"]).dropna(subset=["start_year"])
+    df["start_year"] = df.start_year.astype(int).astype(str)
+    bar(df, "start_year", CORRIDOR, "Annual investment: CORRIDOR funding by start year and financing agency",
+        color="funding_group")
+    st.caption("Annual Investment uses **corridor funding** ('estimated funding within the Lobito Corridor'), booked "
+               "in the activity's start year. The Aug-2026 Power BI report also limited start dates to <= 2028-09-07; "
+               "use the sidebar start-date range to reproduce that.")
+    definitions([TOTAL, CORRIDOR])
+
+
+def page_sector():
+    st.header("Sector")
+    df = query([TOTAL], by=["sector"]).sort_values(TOTAL)
+    bar(df, TOTAL, "sector", "Total allocated funding by sector", orientation="h")
+    df = query([TOTAL], by=["start_year", "country"]).dropna(subset=["start_year"])
+    df["start_year"] = df.start_year.astype(int).astype(str)
+    bar(df, "start_year", TOTAL, "Total allocated funding by start year and country", color="country",
+        order={"country": COUNTRIES})
+    df = query([TOTAL], by=["sector", "country"])
+    if len(df):
+        grid = df.pivot(index="sector", columns="country", values=TOTAL)      # reshape only (one row per pair)
+        grid = grid.reindex(columns=[c for c in COUNTRIES if c in grid.columns])
+        fig = px.imshow(grid, aspect="auto", color_continuous_scale="Blues",
+                        title="Sector x country: total allocated funding")
+        fig.update_traces(text=[[fmt_usd(v) if not pd.isna(v) else "" for v in row] for row in grid.values],
+                          texttemplate="%{text}", hovertemplate="%{y} / %{x}: %{text}<extra></extra>")
+        st.plotly_chart(fig, width="stretch")
+    definitions([TOTAL])
+
+
+def page_activities():
+    st.header("Activities")
+    df = query(["activity_start_date", "activity_end_date", TOTAL],
+               by=["activity", "project_name", "country", "status", "stage"])
+    df["label"] = df.project_name.fillna("(no name)").str.slice(0, 60) + " [" + df.activity.astype(str) + "]"
+    dated = df.dropna(subset=["activity_start_date", "activity_end_date"]).sort_values("activity_start_date")
+    if len(dated):
+        fig = px.timeline(dated, x_start="activity_start_date", x_end="activity_end_date", y="label", color="status",
+                          category_orders={"status": cfg.STATUS_ORDER}, title="Activity timeline (start to expected end)",
+                          hover_data={"country": True, "stage": True, TOTAL: ":$,.0f", "label": False})
+        fig.update_yaxes(autorange="reversed", title="")
+        fig.update_layout(height=max(400, 18 * len(dated)), margin=dict(l=10, r=10, t=40, b=10))
+        st.plotly_chart(fig, width="stretch")
+    if len(dated) < len(df):
+        st.caption(f"{len(df) - len(dated)} activities without a start or end date are listed below but not drawn.")
+    table = df.drop(columns=["label"]).rename(columns={
+        "activity": "Activity ID", "project_name": "Activity", "country": "Country", "status": "Status",
+        "stage": "Stage", "activity_start_date": "Start", "activity_end_date": "Expected end",
+        TOTAL: MONEY_LABEL[TOTAL]})
+    st.dataframe(table, width="stretch", hide_index=True,
+                 column_config={MONEY_LABEL[TOTAL]: st.column_config.NumberColumn(format="$%,.0f")})
+    definitions(["activity_start_date", "activity_end_date", TOTAL])
+
+
+LOG_FLOOR = 0.6                    # colour scale starts at vmax ** 0.6 (log scale); smaller values get the lightest blue
+NO_FUNDING = [235, 235, 235, 90]
+BLUE_LO, BLUE_HI = (222, 235, 247), (8, 48, 107)
+
+
+def _t(value: float, vmax: float) -> float:
+    """Position 0..1 on the logarithmic colour scale."""
+    t = math.log10(value) / math.log10(vmax) if vmax > 1 else 1
+    return max(0.0, min(1.0, (t - LOG_FLOOR) / (1 - LOG_FLOOR)))
+
+
+def _rgb(t: float) -> list[int]:
+    return [int(BLUE_LO[i] + (BLUE_HI[i] - BLUE_LO[i]) * t) for i in range(3)]
+
+
+def _fill(value: float, vmax: float) -> list[int]:
+    """Sequential colour on a log scale (presentation only)."""
+    if not value or value <= 0:
+        return NO_FUNDING
+    return _rgb(_t(value, vmax)) + [190]
+
+
+def legend(vmax: float) -> None:
+    """Colour legend for the district fill: logarithmic, ticks are the values at 0, 1/3, 2/3 and 1 of the scale."""
+    if vmax <= 1:
+        return
+    ticks = [vmax ** (LOG_FLOOR + (1 - LOG_FLOOR) * f) for f in (0, 1 / 3, 2 / 3, 1)]
+    stops = ", ".join(f"rgb{tuple(_rgb(f))} {100 * f:.0f}%" for f in (0, 0.5, 1))
+    labels = "".join(f'<span>{"≤ " if i == 0 else ""}{fmt_usd(v)}</span>' for i, v in enumerate(ticks))
+    grey = "rgb(235,235,235)"
+    st.markdown(
+        f'<div style="font-size:0.8rem;max-width:520px">'
+        f'<b>Allocated corridor funding per district</b> (logarithmic colour scale)'
+        f'<div style="height:12px;background:linear-gradient(to right, {stops});border:1px solid #ccc"></div>'
+        f'<div style="display:flex;justify-content:space-between">{labels}</div>'
+        f'<div><span style="display:inline-block;width:12px;height:12px;background:{grey};border:1px solid #ccc;'
+        f'vertical-align:middle"></span> no allocated funding</div></div>', unsafe_allow_html=True)
+
+
+# ---- map layers ------------------------------------------------------------------------------------------
+# pydeck turns EVERY plain string argument into a JavaScript expression ("pixels" -> "@@=pixels"), which deck.gl
+# evaluates to undefined and then treats as unit 0 = "common" units (~78 km per unit at this zoom): outlines were
+# drawn tens to hundreds of km wide (the spikes / black blob). Literal strings must be wrapped in pdk.types.String.
+PIXELS = pdk.types.String("pixels")
+LINE_STYLE = {"line_width_units": PIXELS, "line_joint_rounded": True, "line_cap_rounded": True}
+STYLE = {   # draw order = list order: fill + thin borders, buffer outline, selected outline, railway on top
+    "districts": {"get_line_color": [110, 110, 110, 140], "get_line_width": 0.5,
+                  "line_width_min_pixels": 0.5, "line_width_max_pixels": 1},
+    "buffer":    {"get_line_color": [230, 120, 0, 255], "get_line_width": 2,
+                  "line_width_min_pixels": 1.5, "line_width_max_pixels": 3},
+    "selected":  {"get_line_color": [229, 115, 115, 170], "get_line_width": 1.5,     # light red, semi-transparent
+                  "line_width_min_pixels": 1, "line_width_max_pixels": 2},
+    "rail":      {"get_line_color": "properties.color", "get_line_width": 3,
+                  "line_width_min_pixels": 2, "line_width_max_pixels": 4},
+}
+
+
+def fc(features: list) -> dict:
+    return {"type": "FeatureCollection", "features": features}
+
+
+def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overlays: list = ()) -> list:
+    """The Map page's deck.gl layers, bottom to top. All GeoJsonLayer (Polygon/MultiPolygon/(Multi)LineString/
+    Point). Order: districts (fill + thin borders), buffer outline, selected outline, overlays, railway on top."""
+    return [
+        pdk.Layer("GeoJsonLayer", districts, id="districts", pickable=True, filled=True, stroked=True,
+                  get_fill_color="properties.fill", **LINE_STYLE, **STYLE["districts"]),
+        pdk.Layer("GeoJsonLayer", buffer, id="buffer", filled=False, stroked=True, **LINE_STYLE, **STYLE["buffer"]),
+        pdk.Layer("GeoJsonLayer", selected, id="selected", filled=False, stroked=True, **LINE_STYLE, **STYLE["selected"]),
+        *overlays,
+        pdk.Layer("GeoJsonLayer", rail, id="rail", filled=False, stroked=True, **LINE_STYLE, **STYLE["rail"]),
+    ]
+
+
+def overlay_layer(layer: dict) -> pdk.Layer:
+    """A registry overlay as a GeoJsonLayer; widths and radii in pixels (literal strings via pdk.types.String)."""
+    st_ = layer.get("style", {})
+    gj = geojson(overlay_path(layer).name, overlay_path(layer).parent)
+    if "point_radius_px" in st_:
+        feats = []
+        for f in gj["features"]:
+            pr = f["properties"]
+            tip = [f"<b>{html.escape(str(pr.get('name')))}</b>{'  [DRAFT]' if not layer['publishable'] else ''}"]
+            tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in pr.items()
+                    if k not in ("name", "licence", "geometry") and v not in (None, "", "None", "nan")]
+            feats.append({**f, "properties": {"tip": "<br>".join(tip)}})
+        return pdk.Layer("GeoJsonLayer", fc(feats), id=f"overlay_{layer['id']}", pickable=True, filled=True,
+                         stroked=False, point_type=pdk.types.String("circle"), get_fill_color=st_["point_color"],
+                         get_point_radius=st_["point_radius_px"], point_radius_units=PIXELS,
+                         point_radius_min_pixels=2, point_radius_max_pixels=8, **LINE_STYLE,
+                         get_line_width=1, line_width_min_pixels=1, line_width_max_pixels=1)
+    w = st_.get("line_width_px", 1)
+    return pdk.Layer("GeoJsonLayer", gj, id=f"overlay_{layer['id']}", pickable=False, filled=False, stroked=True,
+                     get_line_color=st_.get("line_color", [90, 90, 90, 200]), get_line_width=w,
+                     line_width_min_pixels=min(1, w), line_width_max_pixels=max(2, w), **LINE_STYLE)
+
+
+class VarScale:
+    """Colour scale for a registry district variable: linear or log (from the registry), blue ramp, grey = no data/0."""
+    def __init__(self, series: pd.Series, scale: str):
+        v = pd.to_numeric(series, errors="coerce")
+        self.scale = scale
+        pos = v[v > 0] if scale == "log" else v.dropna()
+        self.lo, self.hi = (float(pos.min()), float(pos.max())) if len(pos) else (0.0, 1.0)
+
+    def t(self, x) -> float | None:
+        if x is None or pd.isna(x) or (self.scale == "log" and x <= 0):
+            return None
+        if self.hi <= self.lo:
+            return 1.0
+        if self.scale == "log":
+            return (math.log10(x) - math.log10(self.lo)) / (math.log10(self.hi) - math.log10(self.lo))
+        return (x - self.lo) / (self.hi - self.lo)
+
+    def colour(self, x) -> list[int]:
+        t = self.t(x)
+        return NO_FUNDING if t is None else _rgb(max(0.0, min(1.0, t))) + [190]
+
+    def value_at(self, t: float) -> float:
+        if self.scale == "log":
+            return 10 ** (math.log10(self.lo) + t * (math.log10(self.hi) - math.log10(self.lo)))
+        return self.lo + t * (self.hi - self.lo)
+
+
+def var_legend(layer: dict, scale: VarScale) -> None:
+    """Legend for a registry variable: units, scale type, vintage and credit from the registry."""
+    stops = ", ".join(f"rgb{tuple(_rgb(f))} {100 * f:.0f}%" for f in (0, 0.5, 1))
+    labels = "".join(f"<span>{fmt_value(scale.value_at(f), layer['format'])}</span>" for f in (0, 1 / 3, 2 / 3, 1))
+    zero = "zero or no data" if scale.scale == "log" else "no data"
+    draft = "" if layer["publishable"] else f'<div style="color:#b00020"><b>{L.DRAFT_BADGE}</b></div>'
+    st.markdown(
+        f'<div style="font-size:0.8rem;max-width:560px">{draft}'
+        f'<b>{html.escape(layer["label"])}</b> ({html.escape(layer["units"])}; {scale.scale} colour scale)'
+        f'<div style="height:12px;background:linear-gradient(to right, {stops});border:1px solid #ccc"></div>'
+        f'<div style="display:flex;justify-content:space-between">{labels}</div>'
+        f'<div><span style="display:inline-block;width:12px;height:12px;background:rgb(235,235,235);'
+        f'border:1px solid #ccc;vertical-align:middle"></span> {zero}</div>'
+        f'<div style="color:#666">Vintage: {html.escape(layer["vintage"])} · {html.escape(layer["attribution"])} '
+        f'({html.escape(layer["licence"])})</div></div>', unsafe_allow_html=True)
+
+
+REGION_KPIS = ["population_within_radius", "population_density_within_radius",
+               "funding_per_1000_people_within_radius", "road_km_major_within_radius"]
+ZONE_KPIS = ["population_in_zone", "road_km_major_in_zone"]
+REGION_FILTER_NOTE = (
+    "**Population, density, roads and funding per 1,000 people** are district-level: the Country and Province "
+    "filters choose the districts; the other filters (sector, agency, status, dates) change only the funding in "
+    "'funding per 1,000 people', never the population, area or roads. With the default rule the districts are those "
+    "touching the zone, so their totals include the parts of those districts outside the zone; the exact totals "
+    "inside the zone are shown in the tooltips.")
+CAVEATS = {"funding_per_1000_people_within_radius": "Indicative: each activity's corridor funding is split equally "
+                                                    "over its districts. Population: WorldPop 2025 R2025A (alpha release).",
+           "population_within_radius": "WorldPop 2025 R2025A, an alpha release.",
+           "population_density_within_radius": "WorldPop 2025 R2025A, an alpha release."}
+
+
+def region_kpis(params: dict) -> None:
+    """Second KPI row: district-level region totals (place filters select districts; activity filters only the funding)."""
+    q = engine()
+    have = [m for m in REGION_KPIS if m in q.metrics]
+    try:
+        r = query(have, metric_params=params).iloc[0]
+    except ValueError as e:                            # e.g. adm2_layers.csv not in the bundle
+        st.caption(f"Region population and roads not available: {e}")
+        return
+    zone = {}
+    try:
+        zone = query([m for m in ZONE_KPIS if m in q.metrics],
+                     metric_params={k: params[k] for k in ("radius_km", "network")}).iloc[0].to_dict()
+    except (ValueError, KeyError, IndexError):
+        pass
+    fmt = {"population_within_radius": fmt_int, "population_density_within_radius": lambda v: f"{v:,.1f} /km²",
+           "funding_per_1000_people_within_radius": fmt_usd, "road_km_major_within_radius": lambda v: f"{v:,.0f} km"}
+    exact = {"population_within_radius": ("population_in_zone", lambda v: f"{v:,.0f} people"),
+             "road_km_major_within_radius": ("road_km_major_in_zone", lambda v: f"{v:,.0f} km")}
+    cols = st.columns(len(have))
+    for col, m in zip(cols, have):
+        spec, v = q.metrics[m], r[m]
+        help_ = f"**{spec['label']}**. {spec.get('note', '')}"
+        if m in exact and exact[m][0] in zone:
+            help_ += f"\n\nExact total inside the {params['radius_km']} km zone: {exact[m][1](zone[exact[m][0]])}."
+        if m in CAVEATS:
+            help_ += f"\n\n**Caveat:** {CAVEATS[m]}"
+        col.metric(spec["label"].split(" (")[0], "-" if v is None or pd.isna(v) else fmt[m](v), help=help_)
+
+
+def page_map():
+    st.header("Map: corridor funding allocated to districts")
+    c1, c2, c3 = st.columns([1, 1.3, 1.3])
+    radius = c1.select_slider("Radius (km)", options=sorted(cfg.RAIL_BUFFER_KM), value=100, key="m_radius")
+    rule = c2.radio("Selection rule", list(RULES), format_func=lambda r: RULES[r].replace("R km", f"{radius} km"),
+                    key="m_rule")
+    network = c3.radio("Railway", list(NETWORKS), format_func=NETWORKS.get, key="m_network")
+    params = {"radius_km": radius, "rule": rule, "network": network}
+    q = engine()
+
+    region = set(q.region_districts(params))
+    tot = query(["corridor_funding_within_radius_usd", "activities_within_radius"], metric_params=params).iloc[0]
+    alloc = query(["allocated_funding_usd", "mapped_activities"], by=["district"]).set_index("district")
+    a, b, c = st.columns(3)
+    a.metric(f"Corridor funding in the selected region", fmt_usd(tot.corridor_funding_within_radius_usd))
+    b.metric("Activities with a district in the region", fmt_int(tot.activities_within_radius))
+    c.metric("Districts in the region", fmt_int(len(region)))
+    region_kpis(params)
+    rule_line = st.empty()                               # filled once the colour variable is known
+
+    # ---- Layers (sidebar): every option comes from the registry
+    reg = registry()
+    values = layer_values()
+    dvars = [l for l in L.visible_layers(reg, "district_variable") if l["id"] in values.columns]
+    ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None]
+    st.sidebar.subheader("Layers")
+    tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
+    colour_by = st.sidebar.selectbox("Colour districts by", ["funding"] + [l["id"] for l in dvars], key="l_colour",
+                                     format_func=lambda k: "Allocated corridor funding" if k == "funding"
+                                     else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
+    shown_ovls = [l for l in ovls if st.sidebar.checkbox(l["label"] + tag(l), value=l["default_visible"],
+                                                          key=f"l_ov_{l['id']}")]
+    var = None if colour_by == "funding" else L.by_id(reg)[colour_by]
+    fill_text = ("allocated corridor funding (all districts, independent of the radius)" if var is None
+                 else f"{var['label']}{tag(var)} (all districts, independent of the radius)")
+    rule_line.markdown(f"**Active rule:** districts with {RULES[rule].replace('R km', f'{radius} km')} of the "
+                       f"{NETWORKS[network][0].lower() + NETWORKS[network][1:]}. Red outline = selected districts; "
+                       f"blue fill = {fill_text}.")
+    if (var is not None and not var["publishable"]) or any(not l["publishable"] for l in shown_ovls):
+        st.error(f"**{L.DRAFT_BADGE}**")
+
+    base = geojson("adm2_base.geojson")
+    vmax = float(alloc.allocated_funding_usd.max()) if len(alloc) else 1.0
+    if var is not None:
+        series = values[var["id"]]
+        scale = VarScale(series, var["scale"])
+    feats, selected = [], []
+    for f in base["features"]:
+        p = f["properties"]
+        code = p["adm2_code"]
+        v = float(alloc.allocated_funding_usd.get(code, 0.0)) if len(alloc) else 0.0
+        n = int(alloc.mapped_activities.get(code, 0)) if len(alloc) else 0
+        sel = code in region
+        dist = p["dist_to_rail_existing_km" if network == "existing" else "dist_to_rail_km"]
+        tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})",
+               f"Allocated corridor funding: {fmt_usd(v)}", f"Activities: {n}",
+               f"In region: {'yes' if sel else 'no'}", f"Distance to rail: {dist:.0f} km"]
+        if var is not None:
+            x = series.get(code)
+            tip.append(f"<b>{html.escape(var['label'])}{tag(var)}</b>: {fmt_value(x, var['format'])} {html.escape(var['units'])}")
+            fill = scale.colour(x)
+        else:
+            fill = _fill(v, vmax)
+        feats.append({"type": "Feature", "geometry": f["geometry"], "properties": {"tip": "<br>".join(tip), "fill": fill}})
+        if sel:
+            selected.append({"type": "Feature", "geometry": f["geometry"], "properties": {}})
+    overlay_layers = [overlay_layer(l) for l in shown_ovls]
+    layers = map_layers(fc(feats), fc(selected), buffer_feature(network, radius), rail_layer(network), overlay_layers)
+    st.pydeck_chart(CompactDeck(layers=layers, map_provider="carto", map_style="light",
+                             initial_view_state=pdk.ViewState(latitude=-11.5, longitude=22.5, zoom=4.3),
+                             tooltip={"html": "{tip}", "style": {"fontSize": "12px"}}),
+                    width="stretch")
+    if var is None:
+        legend(vmax)
+    else:
+        var_legend(var, scale)
+    for l in shown_ovls:
+        st.caption(f"Overlay: **{l['label']}**{tag(l)} - {L.credit_line(l)}.")
+    st.caption("Red outline: districts in the selected region. Orange outline: the matching railway buffer. Black line: existing corridor railway; orange line: proposed "
+               "Zambia link (hidden when 'existing only' is selected). Railway (c) OpenStreetMap contributors, ODbL; "
+               "districts: World Bank Global Administrative Divisions (simplified).")
+    definitions(["corridor_funding_within_radius_usd", "activities_within_radius", "allocated_funding_usd"]
+                + [m for m in REGION_KPIS + ["funding_in_selected_districts_usd"] + ZONE_KPIS if m in engine().metrics],
+                extra="The allocation of funding to districts does not depend on the radius; the radius only selects "
+                      "which districts are summed.  \n" + REGION_FILTER_NOTE)
+
+
+def rail_layer(network: str) -> dict:
+    gj = geojson("rail_line.geojson")
+    feats = []
+    for f in gj["features"]:
+        status = f["properties"]["status"]
+        if network == "existing" and status != "Existing":
+            continue
+        feats.append({**f, "properties": {**f["properties"],
+                                          "color": [30, 30, 30, 255] if status == "Existing" else [230, 120, 0, 255]}})
+    return {"type": "FeatureCollection", "features": feats}
+
+
+def page_key_actions():
+    st.header("Key Actions")
+    st.info("Data source not yet identified. This page will list policy reforms / key actions once a source exists.")
+
+
+# ---- main -----------------------------------------------------------------------------------------------
+page = sidebar()
+{"Overview": page_overview, "Funding": page_funding, "Sector": page_sector, "Activities": page_activities,
+ "Map": page_map, "Key Actions": page_key_actions}[page]()

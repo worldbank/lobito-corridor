@@ -1,0 +1,120 @@
+{
+  "generated_by": "scripts/build_public_bundle.py",
+  "files": [
+    {
+      "file": "CREDITS.md",
+      "bytes": 1230,
+      "sha256": "ca7692d3902741c37ee7d071e0d63f92171cf62b7a78f1e46433893125ab47c2",
+      "layer_ids": []
+    },
+    {
+      "file": "adm2_base.geojson",
+      "bytes": 3877913,
+      "sha256": "f823406b84d83b6d28465743bb8cbc0911ed86c75ae5269fe3fc800b01da1129",
+      "layer_ids": []
+    },
+    {
+      "file": "adm2_layers.csv",
+      "bytes": 76044,
+      "sha256": "2523212372f766856a7518d2eab1a24dc0ac8a67db17247e6c7cd7107646c582",
+      "layer_ids": [
+        "population",
+        "population_density",
+        "road_km_all",
+        "road_density_all",
+        "road_km_major",
+        "road_density_major"
+      ]
+    },
+    {
+      "file": "adm2_rail_share.csv",
+      "bytes": 468155,
+      "sha256": "18810281724f77a244fe407bf773af6d9f8374d331a8ff0abbfe776d6bd81d84",
+      "layer_ids": []
+    },
+    {
+      "file": "adm2_zone_totals.csv",
+      "bytes": 307568,
+      "sha256": "45814ba7e709737a48c264acf88b7316ab5fda204c415a16bbc6f65ff89d4887",
+      "layer_ids": [
+        "population",
+        "road_km_major",
+        "road_km_all"
+      ]
+    },
+    {
+      "file": "bridge_activity_cofinancier.csv",
+      "bytes": 2997,
+      "sha256": "3910e65009c85a514f05765f5ec66a9e5a3916259350a12c0ee35784a18c3f24",
+      "layer_ids": []
+    },
+    {
+      "file": "bridge_activity_municipality.csv",
+      "bytes": 3508,
+      "sha256": "e5c83ae33241f301bc66c25cd0c912b243a1b409d174ceb19c591bc125662a8b",
+      "layer_ids": []
+    },
+    {
+      "file": "bridge_activity_project_type.csv",
+      "bytes": 7417,
+      "sha256": "498bd287cae5a445af219d1220b4486e97cf49634b31716684dcc7ac7b57d3bb",
+      "layer_ids": []
+    },
+    {
+      "file": "bridge_activity_province.csv",
+      "bytes": 16263,
+      "sha256": "47a5ed2748812e654f39aea12392db3ff3b82577a332c7f7990401bcf6a311cc",
+      "layer_ids": []
+    },
+    {
+      "file": "dim_activity.csv",
+      "bytes": 37229,
+      "sha256": "63a28a1a22f2fee2b7e425c948a46b1b09f0d01eb12ac9ed0af2b6ec2f00417f",
+      "layer_ids": []
+    },
+    {
+      "file": "dim_adm2.csv",
+      "bytes": 237515,
+      "sha256": "9605d00376cda64a630cd916336d300a98e664856a2c47012591b4c0b2b36268",
+      "layer_ids": []
+    },
+    {
+      "file": "link_activity_adm2.csv",
+      "bytes": 339076,
+      "sha256": "b9b0400926ed7d07266e94c3edf265d03bc25b4aafe92f17ab8b174ed97c8bab",
+      "layer_ids": []
+    },
+    {
+      "file": "overlay_roads_major.geojson",
+      "bytes": 763107,
+      "sha256": "3d5763357b4f9b411eb06fc8248c8c4cf5ddb6c0ada587ed7d578d9f7086d458",
+      "layer_ids": [
+        "roads_major"
+      ]
+    },
+    {
+      "file": "rail_buffers.geojson",
+      "bytes": 441757,
+      "sha256": "b938ea567c6e40192405ab612bcb2bf5ee4d14e5bcbba1412a115e3ea645c117",
+      "layer_ids": []
+    },
+    {
+      "file": "rail_buffers_existing.geojson",
+      "bytes": 466346,
+      "sha256": "378bdf36639fa66babdd2db7f7e90a0281f0f8eb0cabf7ca1d9d47bfe70db1a7",
+      "layer_ids": []
+    },
+    {
+      "file": "rail_line.geojson",
+      "bytes": 192187,
+      "sha256": "0d222ee4f5cf99cf7d8b9ede10c971a3e5aaf598979d04df5e0ce295bbc4cdf6",
+      "layer_ids": []
+    },
+    {
+      "file": "summary_validation_status.csv",
+      "bytes": 133,
+      "sha256": "f97fc30282932eda53b368d5a54418fa70c159da778d9f7914e15fff3f0bd1fd",
+      "layer_ids": []
+    }
+  ]
+}
