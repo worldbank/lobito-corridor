@@ -7,7 +7,8 @@ Sources (all kept, none dropped):
   mrds      USGS Mineral Resources Data System, edition 2016-03-15 (use constraints "none"; no updates after 2011),
             only the three target countries
 
-Output: data/geospatial/mining/consolidated/mines_consolidated.gpkg (layer "mines").
+Output: data/processed/mining/mines_consolidated.gpkg (layer "mines").
+Exploratory comparison of mine sources; the app uses the registry (layers.yaml), not this file.
 Exploration and deposit points of the USGS 2021 release are not operations and are left out.
 MRDS records are occurrences and prospects as well as producers; their status is kept as recorded.
 
@@ -32,7 +33,7 @@ PATH_CSV = MINING / "All Mines SSA_469.csv"
 PATH_2021 = MINING / "usgs_africa_2021" / "Africa_GIS.gdb"
 PATH_MRDS = MINING / "usgs_mrds" / "mrds.csv"
 PATH_ADM0 = ROOT / "data" / "geospatial" / "admin" / "WB_GAD_ADM0.geojson"
-OUT = MINING / "consolidated" / "mines_consolidated.gpkg"
+OUT = ROOT / "data" / "processed" / "mining" / "mines_consolidated.gpkg"
 
 TARGET_ISO3 = {"AGO", "COD", "ZMB"}
 DUP_KM = 3.0
