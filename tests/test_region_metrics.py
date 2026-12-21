@@ -270,22 +270,13 @@ def test_zone_radius_must_be_on_ladder(q, data):
         q.query(["population_in_zone"], metric_params={"radius_km": 60})
 
 
-# ---- draft table ----------------------------------------------------------------------------------------
-def test_draft_mines_metric_needs_staging(q):
-    with pytest.raises(ValueError, match="adm2_layers_draft"):
-        q.query(["mines_count_within_radius"])
-
-
-def test_draft_mines_metric_with_staging():
-    f = cfg.STAGING_DIR / "adm2_layers_draft.csv"
-    if not f.exists():
-        pytest.skip("data/staging not built")
-    q = MetricEngine.from_dir(PUB, extra_dirs=[cfg.STAGING_DIR])
-    draft, dim = _csv("adm2_layers_draft", cfg.STAGING_DIR), _csv("dim_adm2")
+# ---- mines (USGS 2021, publishable) ---------------------------------------------------------------------
+def test_mines_metric_matches_public_table(q):
+    mines, dim = _csv("adm2_layers"), _csv("dim_adm2")
     for r in RADII:
         codes = set(dim.adm2_code[dim.dist_to_rail_km <= r])
-        got = q.query(["mines_count_within_radius"], metric_params={"radius_km": r}).iloc[0, 0]
-        assert got == draft[draft.adm2_code.isin(codes)].mines_count.sum()
+        got = q.query(["mines_within_radius"], metric_params={"radius_km": r}).iloc[0, 0]
+        assert got == mines[mines.adm2_code.isin(codes)].mines_count_usgs2021.sum()
     zm = set(dim.adm2_code[dim.country_label == "Zambia"])
-    got = q.query(["mines_count_within_radius"], filters={"country": ["Zambia"]}, metric_params={"radius_km": 1e9}).iloc[0, 0]
-    assert got == draft[draft.adm2_code.isin(zm)].mines_count.sum()
+    got = q.query(["mines_within_radius"], filters={"country": ["Zambia"]}, metric_params={"radius_km": 1e9}).iloc[0, 0]
+    assert got == mines[mines.adm2_code.isin(zm)].mines_count_usgs2021.sum()

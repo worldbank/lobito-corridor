@@ -48,56 +48,6 @@ datasets:                   # inputs; paths relative to the repo root
     class_field: fclass
     id_field: osm_id        # ways near borders are in two extracts: de-duplicated on osm_id
     extract_date: "2026-12-09T21:20:55Z"
-  mines_usgs2004:
-    type: points_vector
-    path: "data/geospatial/mining/Mineral Operations of Africa and the Middle East/data/commonData\\Data0\\Mines_Africa_MiddleEast.shp"
-    id_field: ID
-    name_field: SITE
-    commodity_field: COMMODITY          # text, e.g. "copper, cobalt"
-    keep_fields: [ID, COUNTRY, SITE, FACILITY, COMMODITY, METHOD, COMPANY, STATUS, CAPACITY, UNITS, STATUS_1]
-    placeholders: {CAPACITY: ["NA"], METHOD: ["-"]}
-    classify:                           # FACILITY (case-insensitive) -> class; decided 2026-12-14
-      field: FACILITY
-      default: not_given                # any value not listed below
-      map:
-        mine: mine
-        mines: mine
-        quarry: mine
-        quarries: mine
-        offshore mine: mine
-        plant: processing
-        brine plant: processing
-        mill: processing
-        rolling mill: processing
-        kiln, mill: processing
-        smelter: processing
-        refinery: processing
-        smelter, refinery: processing
-        plant, refinery: processing
-        well: other                     # known other: oil and gas
-        oilfield: other
-        gas field: other
-        "-": not_given                  # facility not given (5 records in the three countries)
-    licence: "CC BY 3.0 per the dataset metadata (USGS Open-File Report 2006-1135); Data Basin terms of use: non-commercial reproduction, cite CBI"
-    licence_files:
-      - "data/geospatial/mining/Mineral Operations of Africa and the Middle East/TERMS OF USE.txt"
-      - "data/geospatial/mining/Mineral Operations of Africa and the Middle East/CONTENTS.txt"
-  mines_csv:
-    type: points_csv
-    path: "data/geospatial/mining/All Mines SSA_469.csv"
-    x: LONG_X
-    y: LAT_Y
-    id_field: Mine_ID
-    name_field: MINE_NAME
-    commodity_field: COMMODITY          # numeric codes, NO codebook: kept as codes, never labelled
-    keep_fields: [Mine_ID, COUNTRY_ID, COMMODITY, MINE_OPERA, YEAR_ESTD, MINE_NAME]
-    placeholders: {YEAR_ESTD: [0]}      # 39 rows: unknown year
-    classify:                           # no facility field: the name decides; everything else is a mine
-      default: mine
-      name_rules:
-        - {pattern: "(?i)cement|lafarge|plant|smelter|refinery|\\bSTL\\b", class: processing}
-    licence: "unknown: no licence or source file came with the CSV"
-    licence_files: []
   mines_usgs2021:
     type: points_vector
     path: "data/geospatial/mining/usgs_africa_2021/Africa_GIS.gdb"
@@ -116,27 +66,8 @@ datasets:                   # inputs; paths relative to the repo root
         oil and gas refineries and (or) petrochemical complexes: processing
         oil and gas fields: other
         brine: other
-    licence: "No licence in the USGS metadata (use constraints: 'None'); data.usgs.gov labels it public domain (usa.gov label 1.0); CC0 1.0 not stated"
+    licence: "Public domain (U.S. Government work); the usgs.gov data page marks it CC0 1.0 (https://www.usgs.gov/data/compilation-geospatial-data-gis-mineral-industries-and-related-infrastructure-africa)"
     licence_files: []
-  mines_merged:
-    type: points_merged
-    sources: [mines_usgs2004, mines_csv]
-    dedupe:                             # see layer notes; decided 2026-12-14
-      max_km: 3                         # duplicate: within 3 km AND the names share a distinctive word (one-to-one)
-      ambiguous_max_km: 15              # flagged, kept separate: <= 3 km without a name match, or 3-15 km with one
-      same_class_only: true             # a duplicate or ambiguous pair needs the same class (plant never merges with mine) ...
-      not_given_max_km: 1               # ... except class not_given, which may merge with any class, but only within
-                                        # this distance (= the site distance) and with a shared distinctive name word;
-                                        # the merged record then counts under the known class
-      min_token_len: 4
-      stopwords: [mine, mines, mining, plant, project, area, deposit, deposits, near, phase, province, mill, smelter,
-                  refinery, cement, copper, cobalt, gold, diamond, diamonds, coal, the, and, west, east, north, south]
-    sites:
-      cluster_km: 1                     # decided 2026-12-14: 1 km, complete linkage (every member of a site within
-      linkage: complete                 # 1 km of every other member); single linkage and 2 km reported as sensitivity
-    review_pairs:
-      max_km: 6                         # name-matched pairs listed for manual review (never merged by this list)
-
 # Exact totals inside each railway buffer (data/processed/rail_buffers[_existing].parquet, every radius of
 # config.RAIL_BUFFER_KM), for these district variables. Each district is clipped to the buffer: raster cells
 # counted when their centre is inside the piece (as for the district totals); road lines cut at the buffer edge.
@@ -270,134 +201,10 @@ layers:
     publishable: true
     style: {line_color: [95, 95, 95, 200], line_width_px: 1.2}
 
-  # ---------------------------------------------------------------- mines (DRAFT: licences not confirmed)
-  - id: mines_count
-    label: Mines and quarries (mineral operations, historical 2004 and ~2018, not a current register)
-    kind: district_variable
-    builder: point_count
-    inputs: {dataset: mines_merged, classes: [mine]}
-    units: mines
-    format: integer
-    scale: linear
-    description: >-
-      Mines and quarries from two historical sources, USGS 2004 (class from its FACILITY field) and an
-      undocumented ~2018 list (all mines except cement, plant, smelter, refinery and STL names), merged: a pair
-      counts once only when both are mines, within 3 km, and their names share a word; ambiguous pairs are kept
-      separate and flagged. Plants, mills, smelters and refineries are not counted here.
-    licence: "USGS 2004: CC BY 3.0 / Data Basin non-commercial terms (to confirm); CSV: unknown (to confirm)"
-    attribution: "USGS Open-File Report 2006-1135 (Eros & Candelario-Quintana) via Data Basin; 'All Mines SSA_469' (source unknown)"
-    vintage: "2004 and ~2018"
-    default_visible: false
-    publishable: false
-
-  - id: mines_count_usgs2004
-    label: Mines and quarries, USGS 2004 only (historical, not a current register)
-    kind: district_variable
-    builder: point_count
-    inputs: {dataset: mines_usgs2004, classes: [mine]}
-    units: mines
-    format: integer
-    scale: linear
-    description: USGS 2004 records whose FACILITY is mine, mines, quarry, quarries or offshore mine.
-    licence: "CC BY 3.0 per metadata / Data Basin non-commercial terms (to confirm)"
-    attribution: "USGS Open-File Report 2006-1135 (Eros & Candelario-Quintana) via Data Basin"
-    vintage: "2004"
-    default_visible: false
-    publishable: false
-
-  - id: mines_count_csv
-    label: Mines, CSV ~2018 only (historical, not a current register)
-    kind: district_variable
-    builder: point_count
-    inputs: {dataset: mines_csv, classes: [mine]}
-    units: mines
-    format: integer
-    scale: linear
-    description: >-
-      Records in 'All Mines SSA_469.csv' (latest establishment year 2018; commodity codes without codebook),
-      excluding the 7 whose names mark a cement works, plant or STL.
-    licence: "unknown (to confirm)"
-    attribution: "'All Mines SSA_469' (source unknown)"
-    vintage: "~2018"
-    default_visible: false
-    publishable: false
-
-  - id: processing_plants_count
-    label: Processing plants, mills, smelters, refineries (historical 2004 and ~2018, not a current register)
-    kind: district_variable
-    builder: point_count
-    inputs: {dataset: mines_merged, classes: [processing]}
-    units: plants
-    format: integer
-    scale: linear
-    description: >-
-      USGS 2004 records whose FACILITY is a plant, mill, kiln, smelter or refinery, and CSV records named as
-      cement works, plants or STL, merged like mines_count (a plant only ever merges with a plant).
-    licence: "see mines_count"
-    attribution: "USGS Open-File Report 2006-1135 via Data Basin; 'All Mines SSA_469' (source unknown)"
-    vintage: "2004 and ~2018"
-    default_visible: false
-    publishable: false
-
-  - id: mining_sites_count
-    label: Mineral operation sites (historical 2004 and ~2018, not a current register)
-    kind: district_variable
-    builder: point_count
-    inputs: {dataset: mines_merged, unit: site}
-    units: sites
-    format: integer
-    scale: linear
-    description: >-
-      All counted records of any class (mines, plants, known other, facility not given) grouped into sites by
-      complete linkage: every record of a site is within 1 km of every other record of that site. Each site is
-      counted once, in the district of one of its records.
-    licence: "see mines_count"
-    attribution: "USGS Open-File Report 2006-1135 via Data Basin; 'All Mines SSA_469' (source unknown)"
-    vintage: "2004 and ~2018"
-    default_visible: false
-    publishable: false
-
-  - id: nearest_mine_km
-    label: Distance to the nearest mineral operation (historical)
-    kind: district_variable
-    builder: nearest_point_distance
-    inputs: {dataset: mines_merged}
-    units: km
-    format: integer
-    scale: linear
-    description: >-
-      Distance from the district polygon (0 if it contains one) to the nearest merged mineral operation inside
-      Angola, DRC or Zambia, in the corridor-centred equidistant projection. Operations in other countries are
-      not considered.
-    licence: "see mines_count"
-    attribution: "USGS Open-File Report 2006-1135 via Data Basin; 'All Mines SSA_469' (source unknown)"
-    vintage: "2004 and ~2018"
-    default_visible: false
-    publishable: false
-
-  - id: mines
-    label: Mineral operations (historical 2004 and ~2018, not a current register)
-    kind: overlay
-    builder: vector_overlay
-    inputs: {dataset: mines_merged}
-    units: "-"
-    format: integer
-    scale: linear
-    description: >-
-      Both sources' records with their own fields, the source, the class (mine, processing, other), the site id
-      and the de-duplication status (unique, duplicate, has_duplicate, ambiguous). USGS commodity is the source's text; CSV commodity is shown as the source's numeric code.
-    licence: "see mines_count"
-    attribution: "USGS Open-File Report 2006-1135 via Data Basin; 'All Mines SSA_469' (source unknown)"
-    vintage: "2004 and ~2018"
-    default_visible: false
-    publishable: false
-    style: {point_color: [120, 60, 160, 220], point_radius_px: 4}
-
   # ---------------------------------------------------------------- mines, USGS 2021 (publishable)
   - id: mines_count_usgs2021
-    label: Mines and quarries (USGS 2021, reference year 2017-2018, not a current register)
+    label: Mines and quarries (USGS, 2018)
     kind: district_variable
-    tooltip: true
     builder: point_count
     inputs: {dataset: mines_usgs2021, classes: [mine]}
     units: mines
@@ -408,14 +215,14 @@ layers:
       USGS 2021 'Mines and Quarries' facilities (FeatureTyp) inside the district. Mineral processing plants,
       refineries and oil and gas sites are not counted. This is a snapshot of the USGS compilation, not a
       current mining register: operating status is as recorded by USGS (reference year 2018, Zambia 2017).
-    licence: "No licence in the USGS metadata (use constraints: 'None'); data.usgs.gov labels it public domain (usa.gov label 1.0); CC0 1.0 not stated"
+    licence: "Public domain (U.S. Government work); the usgs.gov data page marks it CC0 1.0 (https://www.usgs.gov/data/compilation-geospatial-data-gis-mineral-industries-and-related-infrastructure-africa)"
     attribution: "Padilla, A.J., Otarod, D., Deloach-Overton, S.W., Kemna, R.F., Freeman, P.A., Wolfe, E.R., Bird, L.R., Gulley, A.L., Trippi, M.H., Dicken, C.L., Hammarstrom, J.M., and Brioche, A.S., 2021, Compilation of Geospatial Data (GIS) for the Mineral Industries and Related Infrastructure of Africa: U.S. Geological Survey data release, https://doi.org/10.5066/P97EQWXP"
     vintage: "2018 (Zambia 2017); USGS release 2021"
     default_visible: false
     publishable: true
 
   - id: mines_usgs2021
-    label: Mineral facilities (USGS 2021, reference year 2017-2018, not a current register)
+    label: Mineral facilities (USGS, 2018)
     kind: overlay
     builder: vector_overlay
     inputs: {dataset: mines_usgs2021}
@@ -426,7 +233,7 @@ layers:
       USGS 2021 mineral facilities in the three countries: mines and quarries, mineral processing plants,
       refineries, oil and gas fields and brine sites, with their class, commodity, operator and operating status
       as recorded by USGS. Reference year 2018 (Zambia 2017). Not a current mining register.
-    licence: "No licence in the USGS metadata (use constraints: 'None'); data.usgs.gov labels it public domain (usa.gov label 1.0); CC0 1.0 not stated"
+    licence: "Public domain (U.S. Government work); the usgs.gov data page marks it CC0 1.0 (https://www.usgs.gov/data/compilation-geospatial-data-gis-mineral-industries-and-related-infrastructure-africa)"
     attribution: "Padilla et al. 2021, Compilation of Geospatial Data (GIS) for the Mineral Industries and Related Infrastructure of Africa, USGS data release, https://doi.org/10.5066/P97EQWXP"
     vintage: "2018 (Zambia 2017); USGS release 2021"
     default_visible: false

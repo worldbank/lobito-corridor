@@ -56,7 +56,7 @@ fragments:                                  # reusable SQL, written {{name}} ins
   d_population: COALESCE((SELECT v.population FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   d_road_km_major: COALESCE((SELECT v.road_km_major FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   d_road_km_all: COALESCE((SELECT v.road_km_all FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
-  d_mines_count: COALESCE((SELECT v.mines_count FROM adm2_layers_draft v WHERE v.adm2_code = d.adm2_code), 0)
+  d_mines: COALESCE((SELECT v.mines_count_usgs2021 FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   # corridor funding allocated to district d by the activities that pass the ACTIVITY filters ({{activity_filter}})
   d_funding: >-
     COALESCE((SELECT SUM(l.funding_alloc_usd) FROM link_activity_adm2 l JOIN dim_activity a ON a.activity_id = l.activity_id
@@ -268,23 +268,23 @@ metrics:
       OSM vehicle road classes (layers.yaml vehicle_roads) inside the selected districts. Place filters select
       districts; activity filters do not change it.
 
-  mines_count_within_radius:
-    label: Mines, districts touching the zone (DRAFT, historical, not a current register)
+  mines_within_radius:
+    label: Mines and quarries, districts touching the zone (USGS, 2018)
     grain: district
     params: *region_params
     requires:
       - *region_dist_require
-      - table: adm2_layers_draft
-        column: mines_count
-        message: needs adm2_layers_draft (data/staging/, shown only with LOCOMOTIV_SHOW_DRAFT=1).
+      - table: adm2_layers
+        column: mines_count_usgs2021
+        message: needs adm2_layers (scripts/build_layers.py, then the bundle).
     checks: *region_checks
-    sql: SUM(CASE WHEN {{in_region}} THEN {{d_mines_count}} ELSE 0 END)
-    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers_draft[mines_count] ), Districts )"
+    sql: SUM(CASE WHEN {{in_region}} THEN {{d_mines}} ELSE 0 END)
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers[mines_count_usgs2021] ), Districts )"
     format: integer
     note: >-
-      DRAFT, licence pending: mines and quarries (USGS 2004 and ~2018 CSV, merged; layers.yaml mines_count) in the
-      selected districts. Place filters select districts; activity filters do not change it.
-
+      USGS mineral facilities classed as mines and quarries (USGS 2021 release, reference year 2018, Zambia 2017)
+      inside the selected districts. Not a current mining register. Place filters select districts; activity
+      filters do not change it.
   funding_in_selected_districts_usd:
     label: Corridor funding allocated to the selected districts (USD)
     grain: district

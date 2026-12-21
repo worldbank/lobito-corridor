@@ -29,13 +29,24 @@ def test_registry_schema():
     assert L.validate(REG) == []
     assert tuple(REG["builders"]) == L.BUILDERS                     # the fixed list, documented in the yaml
     assert {l["builder"] for l in REG["layers"]} <= set(L.BUILDERS)
-    usgs2021 = {"mines_count_usgs2021", "mines_usgs2021"}           # publishable: USGS 2021 release, public domain
-    mines = [l for l in REG["layers"] if (l["id"].startswith("mines") or l["id"] == "nearest_mine_km")
-             and l["id"] not in usgs2021]
-    assert mines and not any(l["publishable"] for l in mines)        # licences not confirmed
-    assert all("not a current register" in l["label"] or l["id"] == "nearest_mine_km" for l in mines)
+    removed = {"mines_count", "mines_count_usgs2004", "mines_count_csv", "processing_plants_count",
+               "mining_sites_count", "nearest_mine_km", "mines"}
+    assert not removed & {l["id"] for l in REG["layers"]}           # draft mine layers removed (raw files kept)
+    mines = [l for l in REG["layers"] if l["id"].startswith("mines")]
+    assert {l["id"] for l in mines} == {"mines_count_usgs2021", "mines_usgs2021"}
+    assert all(l["publishable"] for l in mines)
+    assert all("not a current mining register" in l["description"].lower() for l in mines)
     assert "alpha" in L.by_id(REG)["population"]["description"].lower()
     assert "R2024B" in L.by_id(REG)["population"]["notes"]
+
+
+def test_publishable_layers_use_no_unconfirmed_licence():
+    for l in L.layers(REG, publishable=True):
+        ds = (l.get("inputs") or {}).get("dataset")
+        if ds is None:
+            continue
+        licence = REG["datasets"][ds].get("licence", "").lower()
+        assert "non-commercial" not in licence and "unknown" not in licence, (l["id"], ds)
 
 
 def test_tooltip_fields_validated():
@@ -176,11 +187,26 @@ def test_app_hides_drafts_without_env(monkeypatch):
     assert not any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
 
 
-def test_app_shows_draft_badge_with_env(monkeypatch):
-    at = _map(monkeypatch, draft=True)
-    assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
-    draft = [l for l in L.layers(REG, "district_variable", publishable=False)][0]
-    at.sidebar.radio(key="l_colour").set_value(draft["id"])
-    at.run()
-    assert any(L.DRAFT_BADGE in e.value for e in at.error)              # badge on the map page too
-    assert any(L.DRAFT_BADGE in m.value for m in at.markdown)           # and in the legend
+def test_app_shows_draft_badge_with_env(monkeypatch, tmp_path):
+    """No draft layer lives in the registry: inject one for this test only, with its own staging folder."""
+    st = pytest.importorskip("streamlit")
+    draft_layer = {**L.by_id(REG)["population"], "id": "test_draft_var", "label": "Test draft variable",
+                   "inputs": {}, "tooltip": False, "publishable": False, "default_visible": False}
+    reg = {**REG, "layers": [*REG["layers"], draft_layer]}
+    codes = pd.read_csv(cfg.PUBLIC_DIR / "adm2_layers.csv", encoding="utf-8-sig")["adm2_code"]
+    pd.DataFrame({"adm2_code": codes, "test_draft_var": range(len(codes))}).to_csv(
+        tmp_path / "adm2_layers_draft.csv", index=False, encoding="utf-8-sig")
+    monkeypatch.setattr(L, "load_registry", lambda *a, **k: reg)
+    monkeypatch.setattr(cfg, "STAGING_DIR", tmp_path)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    try:
+        at = _map(monkeypatch, draft=True)
+        assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
+        at.sidebar.radio(key="l_colour").set_value("test_draft_var")
+        at.run()
+        assert any(L.DRAFT_BADGE in e.value for e in at.error)          # badge on the map page too
+        assert any(L.DRAFT_BADGE in m.value for m in at.markdown)       # and in the legend
+    finally:
+        st.cache_data.clear()
+        st.cache_resource.clear()

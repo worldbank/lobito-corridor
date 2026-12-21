@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 2292,
-      "sha256": "9ef4aba7d8e8851d4a2827aafcf7797ef3fc628cc58970f4da795f87aa23f0f3",
+      "bytes": 2302,
+      "sha256": "f19f8543452af579f47ecf91a375093bde2eeebd4446e66a083384851719760f",
       "layer_ids": []
     },
     {
@@ -87,8 +87,8 @@
     },
     {
       "file": "overlay_mines_usgs2021.geojson",
-      "bytes": 150473,
-      "sha256": "724dcc831a94360c4213d5ac2fc5d84b44eafaf63f05ff7dbbab68bb364b0e8f",
+      "bytes": 162407,
+      "sha256": "c70c5e9fe7f61a74c553632d6dbeafbdec84d22ba247b55bc76460618730fdf1",
       "layer_ids": [
         "mines_usgs2021"
       ]

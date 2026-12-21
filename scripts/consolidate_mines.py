@@ -3,7 +3,7 @@
 Sources (all kept, none dropped):
   usgs2004  USGS Open-File Report 2006-1135 via Data Basin (non-commercial terms)
   csv       'All Mines SSA_469.csv' (source unknown, commodity codes without codebook)
-  usgs2021  USGS data release doi:10.5066/P97EQWXP, AFR_Mineral_Facilities (stated licence: USA.gov public domain label)
+  usgs2021  USGS data release doi:10.5066/P97EQWXP, AFR_Mineral_Facilities (public domain; usgs.gov page marks it CC0 1.0)
   mrds      USGS Mineral Resources Data System, edition 2016-03-15 (use constraints "none"; no updates after 2011),
             only the three target countries
 
