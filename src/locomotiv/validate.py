@@ -92,9 +92,36 @@ def heatmap_rows(g):
     return rows
 
 
-def run(g: dict[str, pd.DataFrame]) -> pd.DataFrame:
+NEWER = "expected: data newer than snapshot"
+
+
+def _rows(g: dict[str, pd.DataFrame]) -> list[dict]:
     rows = heatmap_rows(g)
     for name, exp, tol, got in checks(g):
         ok = abs(got - exp) <= tol + 1e-9
         rows.append({"check": name, "dashboard": exp, "pipeline": round(float(got), 3), "pass": ok})
-    return pd.DataFrame(rows)
+    return rows
+
+
+def run(g: dict[str, pd.DataFrame], snapshot_g: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
+    """Compare with the dashboard. With `snapshot_g` (the same data restricted to the snapshot's activity IDs),
+    a failing check that PASSES on the snapshot subset is labelled NEWER: it differs only because submissions
+    were added after the snapshot. Expected values are never changed; `pass` stays False for those checks."""
+    res = pd.DataFrame(_rows(g))
+    res["note"] = ""
+    if snapshot_g is not None:
+        snap = pd.DataFrame(_rows(snapshot_g)).set_index("check")
+        res["pipeline_snapshot_ids"] = res.check.map(snap.pipeline)
+        newer = ~res["pass"] & res.check.map(snap["pass"]).fillna(False).astype(bool)
+        res.loc[newer, "note"] = NEWER
+    return res
+
+
+def summary(res: pd.DataFrame) -> str:
+    n, ok = len(res), int(res["pass"].sum())
+    newer = int((res.note == NEWER).sum())
+    other = n - ok - newer
+    s = f"{ok}/{n} checks match the dashboard"
+    if newer or other:
+        s += f"; {newer} differ only because the data is newer than the snapshot; {other} other differences"
+    return s

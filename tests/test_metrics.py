@@ -83,6 +83,79 @@ def test_every_metric_has_sql_dax_label():
         assert m.get("dax") and m.get("sql") and m.get("label"), k
 
 
+def test_funding_within_radius():
+    link = pd.read_csv(PROC / "link_activity_adm2.csv", dtype={"activity_id": str})
+    dim = pd.read_csv(PROC / "dim_adm2.csv")
+    act = pd.read_csv(PROC / "dim_activity.csv", dtype={"activity_id": str})
+    m = "corridor_funding_within_radius_usd"
+    def direct(r, ids=None):
+        l = link.merge(dim[["adm2_code", "dist_to_rail_km"]], on="adm2_code")
+        l = l[l.dist_to_rail_km <= r]
+        return l[l.activity_id.isin(ids)].funding_alloc_usd.sum() if ids is not None else l.funding_alloc_usd.sum()
+    got = {r: q.query([m], metric_params={"radius_km": r}).iloc[0, 0] for r in (0, 50, 100, 200, 1e9)}
+    for r, v in got.items():
+        assert abs(v - direct(r)) < 1, (r, v, direct(r))
+    assert got[0] <= got[50] <= got[100] <= got[200] <= got[1e9]
+    assert abs(got[1e9] - link.funding_alloc_usd.sum()) < 1                      # radius never changes the allocation
+    assert abs(q.query([m]).iloc[0, 0] - got[100]) < 1                            # yaml default = 100 km
+    # select-parameter and filter-parameter binding order, plus a group-by
+    r = q.query([m, "mapped_activities"], by=["country"], filters={"sector": ["Energy"]},
+                metric_params={"radius_km": 50}).set_index("country")
+    for c, row in r.iterrows():
+        ids = set(act[(act.country == c) & (act.sector == "Energy")].activity_id)
+        assert abs(row[m] - direct(50, ids)) < 1 and row.mapped_activities == len(ids)
+    try:
+        q.query([m], metric_params={"radius": 5})
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("unknown metric parameter must be rejected")
+
+
+def test_radius_rules_and_networks():
+    link = pd.read_csv(PROC / "link_activity_adm2.csv", dtype={"activity_id": str})
+    dim = pd.read_csv(PROC / "dim_adm2.csv")
+    m = "corridor_funding_within_radius_usd"
+    for net, s in (("corridor", ""), ("existing", "_existing")):
+        for rule, r in (("polygon", 75), ("centroid", 120), ("area_share", 100)):
+            if rule == "polygon":
+                sel = dim[f"dist_to_rail{s}_km"] <= r
+            elif rule == "centroid":
+                sel = dim[f"dist_centroid_to_rail{s}_km"] <= r
+            else:
+                sel = dim[f"share_area_within_{r}km{s}"] >= 50
+            want = link[link.adm2_code.isin(dim.adm2_code[sel])].funding_alloc_usd.sum()
+            got = q.query([m], metric_params={"radius_km": r, "rule": rule, "network": net}).iloc[0, 0]
+            assert abs(got - want) < 1, (net, rule, got, want)
+    for bad in ({"rule": "nearest"}, {"network": "all"}, {"rule": "area_share", "radius_km": 60}):   # 60 is not on the precomputed ladder (25..300 step 25)
+        try:
+            q.query([m], metric_params=bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"expected ValueError for {bad}")
+
+
+def test_radius_metric_refuses_corridor140():
+    old = cfg.ADM2_UNIVERSE
+    try:
+        cfg.ADM2_UNIVERSE = "corridor140"
+        d = Path(tempfile.mkdtemp(prefix="locomotiv_test140_"))
+        atexit.register(shutil.rmtree, d, ignore_errors=True)
+        raw = extract.load_manual_csv(cfg.MANUAL_KOBO_CSV)
+        out, _ = run(raw, pd.read_csv(cfg.SNAPSHOT_IDS_CSV, dtype=str)["_id"].tolist())
+        io_utils.write_tables(out, d)
+    finally:
+        cfg.ADM2_UNIVERSE = old
+    q140 = MetricEngine.from_dir(d)
+    assert q140.query(["mapped_activities"]).iloc[0, 0] == 80          # everything else still works
+    try:
+        q140.query(["corridor_funding_within_radius_usd"])
+    except ValueError as e:
+        assert "corridor140" in str(e) and "ADM2_UNIVERSE" in str(e), e
+    else:
+        raise AssertionError("radius metric must refuse the corridor140 universe")
+
+
 if __name__ == "__main__":   # works without pytest
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

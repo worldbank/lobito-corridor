@@ -5,9 +5,22 @@
 
 Engine: DuckDB if installed (recommended on your laptop), otherwise stdlib SQLite - same SQL, same results.
 Only whitelisted dimension names reach the SQL text; filter VALUES are always bound parameters.
+Metric parameters (e.g. radius_km) are declared in metrics.yaml with a default, written `:name` in the
+metric's SQL, cast to float and bound as parameters too:  q.query([...], metric_params={"radius_km": 50})
+Reusable SQL fragments live under `fragments:` in metrics.yaml and are written {{name}} in a metric's SQL.
+
+Grain. Most metrics are activity-grain: one SQL over dim_activity (alias a); every filter restricts activities.
+Metrics with `grain: district` are computed over dim_adm2 (alias d), one row per district:
+* the place filters (spec `places`: country, province) select districts; group-by is allowed on places only;
+* every other filter (sector, agency, status, dates, ...) is applied where the metric writes {{activity_filter}}
+  (a predicate on alias a, e.g. inside the funding numerator) and nowhere else.
+Activity-grain and district-grain metrics cannot be mixed in one query() call.
+
+Concurrency (Streamlit): build ONE engine (tables loaded once) and give each session `engine.for_session()`,
+which shares the in-memory DuckDB database through its own cursor.
 """
 from __future__ import annotations
-import sqlite3
+import copy, re, sqlite3
 from pathlib import Path
 import pandas as pd
 import yaml
@@ -19,11 +32,21 @@ def load_spec(path: Path = DEFAULT_SPEC) -> dict:
     return yaml.safe_load(open(path, encoding="utf-8"))
 
 
+ACTIVITY_FILTER = "activity_filter"     # {{activity_filter}}: activity predicate inside district-grain metrics
+
+
+def _read(path: Path) -> pd.DataFrame:
+    if path.suffix == ".parquet":
+        return pd.read_parquet(path)
+    return pd.read_csv(path, dtype={"activity_id": str}, encoding="utf-8-sig")
+
+
 class MetricEngine:
     def __init__(self, tables: dict[str, pd.DataFrame], spec: dict | None = None):
         self.spec = spec or load_spec()
         self.dims, self.metrics = self.spec["dimensions"], self.spec["metrics"]
         self.bridges = self.spec["tables"]["bridges"]
+        self._columns: dict[str, list[str]] = {}      # registered table -> columns (for `requires` checks)
         self._use_duck = False
         try:
             import duckdb  # noqa
@@ -36,15 +59,28 @@ class MetricEngine:
 
     # ---- loading -------------------------------------------------------------------------
     @classmethod
-    def from_dir(cls, directory: str | Path, spec=None):
+    def from_dir(cls, directory: str | Path, spec=None, extra_dirs=()):
+        """Required tables from `directory` (CSV). Optional tables (spec tables.optional) are loaded when found, as
+        CSV or Parquet, in `directory` or then in `extra_dirs` (e.g. data/staging for draft layers)."""
         d = Path(directory)
         s = spec or load_spec()
-        names = [s["tables"]["activity"]] + [b["table"] for b in s["tables"]["bridges"].values()]
-        return cls({n: pd.read_csv(d / f"{n}.csv", dtype={"activity_id": str}, encoding="utf-8-sig") for n in names}, s)
+        names = ([s["tables"]["activity"]] + [b["table"] for b in s["tables"]["bridges"].values()]
+                 + list(s["tables"].get("extra", [])))
+        names = list(dict.fromkeys(names))
+        tables = {n: _read(d / f"{n}.csv") for n in names}
+        for n in s["tables"].get("optional", []):
+            for folder in [d, *map(Path, extra_dirs)]:
+                f = next((folder / f"{n}{ext}" for ext in (".csv", ".parquet") if (folder / f"{n}{ext}").exists()), None)
+                if f is not None:
+                    tables[n] = _read(f)
+                    break
+        return cls(tables, s)
 
     def _register(self, name: str, df: pd.DataFrame):
+        self._columns[name] = list(df.columns)
         df = df.copy()
-        df["activity_id"] = df["activity_id"].astype(str)
+        if "activity_id" in df.columns:          # dim_adm2 has none
+            df["activity_id"] = df["activity_id"].astype(str)
         for c in DATE_COLS:                       # ISO text in both engines -> identical comparisons
             if c in df.columns:
                 df[c] = pd.to_datetime(df[c], errors="coerce").dt.strftime("%Y-%m-%d")
@@ -54,6 +90,15 @@ class MetricEngine:
             self._con.unregister("_tmp")
         else:
             df.to_sql(name, self._con, index=False, if_exists="replace")
+
+    def for_session(self) -> "MetricEngine":
+        """Same tables, own DuckDB cursor (DuckDB connections are not safe to share between threads).
+        The sqlite3 fallback cannot share an in-memory database between connections: it returns self."""
+        if not self._use_duck:
+            return self
+        s = copy.copy(self)
+        s._con = self._con.cursor()
+        return s
 
     # ---- querying -------------------------------------------------------------------------
     def distinct(self, dimension: str) -> list:
@@ -69,24 +114,83 @@ class MetricEngine:
             return self.bridges[dim]["table"], self.bridges[dim]["column"]
         raise KeyError(f"Unknown dimension '{dim}'")
 
-    def build_sql(self, metrics, by=(), filters=None, start_from=None, start_to=None):
-        for m in metrics:
-            if m not in self.metrics:
-                raise KeyError(f"Unknown metric '{m}'")
-        select, group, joins, where, params = [], [], [], [], []
-        for i, d in enumerate(by):
-            if d in self.dims:
-                col = f'a.{self.dims[d]["column"]}'
-            elif d in self.bridges:
-                b = self.bridges[d]; alias = f"g{i}"
-                joins.append(f'JOIN {b["table"]} {alias} ON {alias}.activity_id = a.activity_id')
-                col = f'{alias}.{b["column"]}'
+    def _resolve_params(self, m: str, metric_params: dict) -> dict:
+        """Declared params of metric m -> validated values. A param is either a numeric default (value cast to
+        float) or {default: x, choices: [...]} (value must be one of the choices)."""
+        spec = self.metrics[m]
+        for req in spec.get("requires", []):
+            if req["column"] not in self._columns.get(req["table"], []):
+                raise ValueError(f"Metric '{m}': {req['message']}")
+        vals = {}
+        for name, p in spec.get("params", {}).items():
+            v = metric_params.get(name, p["default"] if isinstance(p, dict) else p)
+            if isinstance(p, dict) and "choices" in p:
+                if v not in p["choices"]:
+                    raise ValueError(f"Metric '{m}': {name}={v!r} not in {p['choices']}")
+                vals[name] = str(v)
             else:
-                raise KeyError(f"Unknown dimension '{d}'")
-            select.append(f'{col} AS "{d}"'); group.append(col)
-        for m in metrics:
-            select.append(f'{self.metrics[m]["sql"]} AS "{m}"')
+                vals[name] = float(v)
+        for chk in spec.get("checks", []):
+            if all(vals.get(k) == v for k, v in chk.get("when", {}).items()):
+                src = chk["values_from"]
+                allowed = {float(r[0]) for r in self._con.execute(
+                    f'SELECT DISTINCT {src["column"]} FROM {src["table"]}').fetchall() if r[0] is not None}
+                if vals[chk["param"]] not in allowed:
+                    raise ValueError(f"Metric '{m}': {chk['message']} (available: {sorted(allowed)})")
+        return vals
+
+    def _metric_sql(self, m: str, metric_params: dict, out_params: list, activity_filter=("1=1", [])) -> str:
+        """Metric SQL with each declared :param replaced by ? (value appended to out_params in order), and
+        {{activity_filter}} replaced by the activity predicate (its values appended at that position)."""
+        unknown = set(metric_params) - {k for mm in self.metrics.values() for k in mm.get("params", {})}
+        if unknown:
+            raise KeyError(f"Unknown metric parameter(s) {sorted(unknown)}")
+        vals = self._resolve_params(m, metric_params)
+        af_sql, af_params = activity_filter
+        def bind(match):
+            if match.group(0) == "{{" + ACTIVITY_FILTER + "}}":
+                out_params.extend(af_params)
+                return f"({af_sql})"
+            name = match.group(1)
+            if name not in vals:
+                return match.group(0)
+            out_params.append(vals[name])
+            return "?"
+        return re.sub(r"\{\{" + ACTIVITY_FILTER + r"\}\}|:([A-Za-z_]\w*)", bind, self._expand(self.metrics[m]["sql"]))
+
+    def _expand(self, sql: str) -> str:
+        frags = self.spec.get("fragments", {})
+        for _ in range(5):                                      # fragments may use other fragments
+            new = re.sub(r"\{\{(\w+)\}\}", lambda mm: mm.group(0) if mm.group(1) == ACTIVITY_FILTER
+                         else f"({frags[mm.group(1)]})", sql)
+            if new == sql:
+                return new
+            sql = new
+        raise ValueError("fragments nested more than 5 deep")
+
+    def region_districts(self, metric_params: dict | None = None,
+                         metric: str = "corridor_funding_within_radius_usd") -> list[str]:
+        """adm2_codes inside the region defined by fragments.in_region, with the same parameters (and the same
+        validation) as `metric` - so a map highlight always matches that metric."""
+        vals = self._resolve_params(metric, metric_params or {})
+        params = []
+        def bind(mm):
+            if mm.group(1) in vals:
+                params.append(vals[mm.group(1)]); return "?"
+            return mm.group(0)
+        pred = re.sub(r":([A-Za-z_]\w*)", bind, self._expand("{{in_region}}"))
+        rows = self._con.execute(f"SELECT d.adm2_code FROM dim_adm2 d WHERE {pred} ORDER BY 1", params).fetchall()
+        return [r[0] for r in rows]
+
+    def grain(self, m: str) -> str:
+        return self.metrics[m].get("grain", "activity")
+
+    def _activity_where(self, filters, start_from, start_to, skip=()) -> tuple[list[str], list]:
+        """Filter predicates on alias a (dim_activity) and their values; filters named in `skip` are left out."""
+        where, params = [], []
         for d, vals in (filters or {}).items():
+            if d in skip:
+                continue
             vals = [v for v in (vals if isinstance(vals, (list, tuple, set)) else [vals])]
             if not vals:
                 continue
@@ -103,16 +207,74 @@ class MetricEngine:
             where.append("a.start_date >= ?"); params.append(str(start_from)[:10])
         if start_to:
             where.append("a.start_date <= ?"); params.append(str(start_to)[:10])
+        return where, params
+
+    def _district_sql(self, metrics, by, filters, start_from, start_to, metric_params):
+        places = self.spec.get("places", {})
+        bad = [d for d in by if d not in places]
+        if bad:
+            raise ValueError(
+                f"District-level metric(s) {metrics} can be grouped only by place ({sorted(places)}), not by {bad}: "
+                f"they total districts (population, roads, funding allocated to districts), and an activity "
+                f"dimension does not split districts. Use the activity filters instead, or an activity-level metric.")
+        select, group, where, params, select_params = [], [], [], [], []
+        for d in by:
+            col = f'd.{places[d]["column"]}'
+            select.append(f'{col} AS "{d}"'); group.append(col)
+        for d, vals in (filters or {}).items():
+            if d not in places:
+                continue
+            vals = [v for v in (vals if isinstance(vals, (list, tuple, set)) else [vals])]
+            if vals:
+                where.append(f'd.{places[d]["column"]} IN ({",".join("?" * len(vals))})'); params += list(vals)
+        aw, ap = self._activity_where(filters, start_from, start_to, skip=set(places))
+        af = (" AND ".join(aw) if aw else "1=1", ap)
+        for m in metrics:
+            select.append(f'{self._metric_sql(m, metric_params or {}, select_params, af)} AS "{m}"')
+        sql = f'SELECT {", ".join(select)} FROM dim_adm2 d'
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        if group:
+            sql += " GROUP BY " + ", ".join(group) + " ORDER BY " + ", ".join(f"{g} NULLS LAST" for g in group)
+        return sql, select_params + params
+
+    def build_sql(self, metrics, by=(), filters=None, start_from=None, start_to=None, metric_params=None):
+        for m in metrics:
+            if m not in self.metrics:
+                raise KeyError(f"Unknown metric '{m}'")
+        grains = {self.grain(m) for m in metrics}
+        if len(grains) > 1:
+            raise ValueError(f"Cannot mix activity-level and district-level metrics in one query: "
+                             f"{ {m: self.grain(m) for m in metrics} }. Query them separately.")
+        if grains == {"district"}:
+            return self._district_sql(metrics, list(by), filters, start_from, start_to, metric_params)
+        select, group, joins, where, params, select_params = [], [], [], [], [], []
+        for i, d in enumerate(by):
+            if d in self.dims:
+                col = f'a.{self.dims[d]["column"]}'
+            elif d in self.bridges:
+                b = self.bridges[d]; alias = b.get("alias", f"g{i}")
+                joins.append(f'JOIN {b["table"]} {alias} ON {alias}.activity_id = a.activity_id')
+                col = f'{alias}.{b["column"]}'
+            else:
+                raise KeyError(f"Unknown dimension '{d}'")
+            select.append(f'{col} AS "{d}"'); group.append(col)
+        for m in metrics:
+            need = set(self.metrics[m].get("requires_by", []))
+            if not need <= set(by):
+                raise ValueError(f"Metric '{m}' must be grouped by {sorted(need)}")
+            select.append(f'{self._metric_sql(m, metric_params or {}, select_params)} AS "{m}"')
+        where, params = self._activity_where(filters, start_from, start_to)
         sql = f'SELECT {", ".join(select)} FROM dim_activity a ' + " ".join(joins)
         if where:
             sql += " WHERE " + " AND ".join(where)
         if group:
             # explicit NULLS LAST: DuckDB defaults to NULLS LAST, SQLite to NULLS FIRST
             sql += " GROUP BY " + ", ".join(group) + " ORDER BY " + ", ".join(f"{g} NULLS LAST" for g in group)
-        return sql, params
+        return sql, select_params + params   # SELECT placeholders come before WHERE ones in the SQL text
 
-    def query(self, metrics, by=(), filters=None, start_from=None, start_to=None) -> pd.DataFrame:
-        sql, params = self.build_sql(list(metrics), list(by), filters, start_from, start_to)
+    def query(self, metrics, by=(), filters=None, start_from=None, start_to=None, metric_params=None) -> pd.DataFrame:
+        sql, params = self.build_sql(list(metrics), list(by), filters, start_from, start_to, metric_params)
         cur = self._con.execute(sql, params)
         rows = cur.fetchall()
         cols = [d[0] for d in cur.description]

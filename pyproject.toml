@@ -20,12 +20,20 @@ geo = [
     "pyproj>=3.8.0",
     "rasterio>=1.5.2",
     "rasterstats>=0.23.0",
+    "scipy>=1.18.1",
     "shapely>=2.2.0",
+]
+app = [
+    "plotly>=7.2.0",
+    "pydeck>=0.9.4",
+    "streamlit>=1.68.0",
 ]
 
 [dependency-groups]
 dev = [
     "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
+    "playwright>=1.66.0",
     "pytest>=9.2.0",
 ]
 

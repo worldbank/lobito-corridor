@@ -13,6 +13,8 @@ wheels/
 .env
 data/raw*/
 data/processed/
+# draft layers (licence pending): never commit or publish
+data/staging/
 .DS_Store
 .ipynb_checkpoints/
 
@@ -23,3 +25,10 @@ data/geospatial/**
 
 # Power BI answer key: the workbook stays local (snapshot_ids CSV etc. remain trackable)
 data/from-power-bi/*.xlsx
+
+# KoBo exports contain names/e-mails: never commit them, wherever they are copied
+data/manual-inputs/manual_*.csv
+data/manual-inputs/kobo_export_*.csv
+
+# Streamlit secrets (config.toml is tracked)
+.streamlit/secrets.toml

@@ -25,7 +25,7 @@ and ~half the provinces ticked - Kinshasa, Lusaka, Cabinda... - are outside the 
 * **Show in ArcGIS Online** for anything map-heavy (layers, buffers, swipe, popups). Your colleague's report already uses the ArcGIS Maps visual for the ADM2 choropleth.
 
 ## Sample ArcGIS Online map (30-minute version)
-1. Add `data/geospatial/admin/LOCOMOTIV_ADMIN2.geojson` (140 polygons; its `ADM2CD` field = `adm2_code` in the pipeline tables) to AGOL as a hosted feature layer. Drop its `Geometry` text attribute (a duplicate of the polygon, ~4 MB).
+1. Add `data/geospatial/lobito/LOCOMOTIV_ADMIN2.geojson` (140 polygons; its `ADM2CD` field = `adm2_code` in the pipeline tables) to AGOL as a hosted feature layer. Drop its `Geometry` text attribute (a duplicate of the polygon, ~4 MB).
 2. Add `data/processed/gold_adm2_funding_EXPERIMENTAL.csv` as a table and **join on `adm2_code`** (or update the layer's fields via ArcGIS API for Python once, then overwrite the layer each refresh).
 3. Style by `funding_alloc_usd`; add the railway line and a 100 km buffer layer; popups from `activities_touching`.
 4. Share with the organisation only. The technical note is marked *Official Use Only* - check data-classification rules before anything is public.

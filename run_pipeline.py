@@ -44,10 +44,13 @@ def main():
     print(f"{len(out['dim_activity'])} activities -> {len(out)} tables in {args.out}")
 
     if args.validate:
-        res = validate.run(gold)
+        snap_gold = None
+        if snap is None and cfg.SNAPSHOT_IDS_CSV.exists():   # full data: also run on the snapshot's IDs to label
+            _, snap_gold = run(raw, pd.read_csv(cfg.SNAPSHOT_IDS_CSV, dtype=str)["_id"].tolist())  # in memory only
+        res = validate.run(gold, snap_gold)
         res.to_csv(args.out / "validation_vs_powerbi.csv", index=False)
         print(res.to_string(index=False))
-        print(f"\n{int(res['pass'].sum())}/{len(res)} checks match the dashboard")
+        print("\n" + validate.summary(res))
 
 
 if __name__ == "__main__":

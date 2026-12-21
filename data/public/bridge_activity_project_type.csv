@@ -13,18 +13,14 @@
 844083475,"Education (Schools, Education Centers, Universities, Training Centers)",Zambia
 844916256,"Education (Schools, Education Centers, Universities, Training Centers)",Angola
 848214908,"Education (Schools, Education Centers, Universities, Training Centers)",Angola
-869917159,"Education (Schools, Education Centers, Universities, Training Centers)",Angola
-827761204,Community - Based Development,DRC
 831871915,Community - Based Development,Zambia
 835131930,Community - Based Development,Zambia
 837138325,Community - Based Development,Zambia
-838967080,Community - Based Development,DRC
 848214908,Community - Based Development,Angola
 819489273,Distribution line (Energy),Angola
 819835231,Distribution line (Energy),Angola
 824680168,Distribution line (Energy),Zambia
 825789701,Distribution line (Energy),Zambia
-829901197,Distribution line (Energy),DRC
 829909409,Distribution line (Energy),DRC
 837138325,Distribution line (Energy),Zambia
 838587857,Distribution line (Energy),Zambia
@@ -38,11 +34,8 @@
 822488750,Finance & Insurance,DRC
 822783086,Finance & Insurance,Angola
 824680168,Finance & Insurance,Zambia
-829901197,Finance & Insurance,DRC
 829909409,Finance & Insurance,DRC
 822488750,Industrial & Consumer Products,DRC
-827761204,Industrial & Consumer Products,DRC
-829901197,Industrial & Consumer Products,DRC
 839199505,Industrial & Consumer Products,Angola
 822488750,Nonmetallic Mineral Product Manufacturing,DRC
 825789701,"Oil, Gas and Mining",Zambia
@@ -55,7 +48,6 @@
 837138325,Road,Zambia
 819430897,Railroad,Zambia
 819507445,Railroad,DRC
-829901197,Railroad,DRC
 829909409,Railroad,DRC
 838567441,Railroad,Zambia
 843917295,Railroad,Zambia
@@ -66,7 +58,6 @@
 819489273,Technical assistance,Angola
 822488750,Technical assistance,DRC
 826232516,Technical assistance,DRC
-829901197,Technical assistance,DRC
 829909409,Technical assistance,DRC
 830076179,Technical assistance,Zambia
 838614174,Technical assistance,Zambia
@@ -100,14 +91,10 @@
 842042713,Other,Zambia
 844093233,Other,DRC
 854914967,Other,Angola
-860890016,Other,Zambia
-864147660,Other,DRC
 819453645,Agriculture Development,Angola
 822592020,Agriculture Development,Angola
 824680168,Agriculture Development,Zambia
 825789701,Agriculture Development,Zambia
-827761204,Agriculture Development,DRC
-829901197,Agriculture Development,DRC
 829909409,Agriculture Development,DRC
 830037019,Agriculture Development,Zambia
 830076179,Agriculture Development,Zambia
@@ -128,8 +115,6 @@
 819469864,"Access to Financing (Business Support, Grants, Loans)",Angola
 822488750,"Access to Financing (Business Support, Grants, Loans)",DRC
 824680168,"Access to Financing (Business Support, Grants, Loans)",Zambia
-827761204,"Access to Financing (Business Support, Grants, Loans)",DRC
-829901197,"Access to Financing (Business Support, Grants, Loans)",DRC
 829909409,"Access to Financing (Business Support, Grants, Loans)",DRC
 830076179,"Access to Financing (Business Support, Grants, Loans)",Zambia
 831871915,"Access to Financing (Business Support, Grants, Loans)",Zambia

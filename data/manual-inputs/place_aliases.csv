@@ -1,0 +1,9 @@
+form_value,country,adm2_code,status,note
+Cuito (Kuito),Angola,AGO003008,approved,"HIGH: WB 'Cuito' in Bié (Kuito = alternative spelling); both activities selected Bié."
+Cameia (Lumeje),Angola,AGO022002,approved,"HIGH: WB 'Cameia' (seat Lumeje); 2024 reform moved it from Moxico to Moxico Leste; geoBoundaries commune 'Cameia' lies 93.5% in AGO022002. Activity selected Moxico (old province)."
+Luchazes,Angola,AGO015007,proposed,"MEDIUM: pre-2024 municipality, not in WB. Its seat commune 'Luchazes' (geoBoundaries ADM3) lies 97.4% in Cangamba (Moxico); the old municipality was larger than that commune."
+Alto - Zambeze,Angola,AGO022003,proposed,"MEDIUM: pre-2024 municipality, not in WB. Seat commune 'Cazombo (Alto Zambeze)' lies 96.0% in Cazombo (Moxico Leste); the old municipality also covered other communes now in other 2024 municipalities."
+Likasi,DRC,COD014005,approved,"HIGH: WB 'Likasi (City)' in Haut-Katanga; activities selected Haut-Katanga."
+Lubumbashi,DRC,COD014006,approved,"HIGH: WB 'Lubumbashi (City)' in Haut-Katanga; activities selected Haut-Katanga."
+Milenge,Zambia,ZMB104007,approved,"HIGH: WB spells it 'Milengi' (Luapula); activities selected Luapula."
+Mushindamo,Zambia,ZMB108011,approved,"HIGH: WB spells it 'Mushindano' (North-Western); activities selected North-Western."

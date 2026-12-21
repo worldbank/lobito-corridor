@@ -1,0 +1,98 @@
+"""Layer registry (layers/layers.yaml): loading, validation and where each layer's output lives.
+
+No geo dependencies: the Streamlit app and the bundle script import this. The builders that compute the layers
+are in locomotiv.layer_build (needs the `geo` extra) and run from scripts/build_layers.py.
+
+Where outputs go
+* district_variable, publishable: data/processed/adm2_layers.parquet -> (bundle) data/public/adm2_layers.csv
+* district_variable, draft:       data/processed/adm2_layers.parquet  + data/staging/adm2_layers_draft.csv
+* overlay, publishable:           data/processed/overlays/overlay_<id>.geojson -> (bundle) data/public/
+* overlay, draft:                 data/staging/overlay_<id>.geojson
+data/staging/ is git-ignored, never copied to data/public/, and read by the app only with LOCOMOTIV_SHOW_DRAFT=1.
+"""
+from __future__ import annotations
+import os
+from pathlib import Path
+
+import yaml
+
+from . import config as cfg
+
+BUILDERS = ("raster_zonal_sum", "ratio_of_two_variables", "vector_length_by_class", "point_count",
+            "nearest_point_distance", "vector_overlay")
+KINDS = ("district_variable", "overlay")
+SCALES = ("linear", "log")
+FORMATS = ("integer", "decimal1", "decimal2", "usd", "percent")
+REQUIRED = ("id", "label", "kind", "builder", "inputs", "units", "format", "scale", "description", "licence",
+            "attribution", "vintage", "default_visible", "publishable")
+DISTRICT_PUBLIC = "adm2_layers.csv"          # in data/public/
+DISTRICT_DRAFT = "adm2_layers_draft.csv"     # in data/staging/
+DRAFT_ENV = "LOCOMOTIV_SHOW_DRAFT"
+DRAFT_BADGE = "Draft - licence pending, not for release"
+
+
+def load_registry(path: Path = cfg.LAYERS_SPEC) -> dict:
+    with open(path, encoding="utf-8") as f:
+        reg = yaml.safe_load(f)
+    errors = validate(reg)
+    if errors:
+        raise ValueError(f"{path}: " + "; ".join(errors))
+    return reg
+
+
+def validate(reg: dict) -> list[str]:
+    """Schema check: required keys, fixed builder list, kinds, scales, formats, unique ids, known datasets."""
+    errs, seen = [], set()
+    datasets = reg.get("datasets", {}) or {}
+    for i, l in enumerate(reg.get("layers", []) or []):
+        lid = l.get("id", f"#{i}")
+        missing = [k for k in REQUIRED if k not in l]
+        if missing:
+            errs.append(f"{lid}: missing {missing}")
+            continue
+        if lid in seen:
+            errs.append(f"{lid}: duplicate id")
+        seen.add(lid)
+        if l["builder"] not in BUILDERS:
+            errs.append(f"{lid}: builder {l['builder']!r} not in {BUILDERS}")
+        if l["kind"] not in KINDS:
+            errs.append(f"{lid}: kind {l['kind']!r} not in {KINDS}")
+        if l["scale"] not in SCALES:
+            errs.append(f"{lid}: scale {l['scale']!r} not in {SCALES}")
+        if l["format"] not in FORMATS:
+            errs.append(f"{lid}: format {l['format']!r} not in {FORMATS}")
+        if not isinstance(l["publishable"], bool) or not isinstance(l["default_visible"], bool):
+            errs.append(f"{lid}: publishable/default_visible must be true or false")
+        ds = (l["inputs"] or {}).get("dataset")
+        if ds is not None and ds not in datasets:
+            errs.append(f"{lid}: unknown dataset {ds!r}")
+        if l["kind"] == "overlay" and l["builder"] != "vector_overlay":
+            errs.append(f"{lid}: overlays use the vector_overlay builder")
+    return errs
+
+
+def layers(reg: dict, kind: str | None = None, publishable: bool | None = None) -> list[dict]:
+    return [l for l in reg["layers"] if (kind is None or l["kind"] == kind)
+            and (publishable is None or l["publishable"] == publishable)]
+
+
+def by_id(reg: dict) -> dict[str, dict]:
+    return {l["id"]: l for l in reg["layers"]}
+
+
+def overlay_file(layer: dict) -> str:
+    return f"overlay_{layer['id']}.geojson"
+
+
+def show_draft() -> bool:
+    return os.environ.get(DRAFT_ENV, "") == "1"
+
+
+def visible_layers(reg: dict, kind: str, draft: bool | None = None) -> list[dict]:
+    """Layers the app may offer: publishable ones always, drafts only with LOCOMOTIV_SHOW_DRAFT=1."""
+    draft = show_draft() if draft is None else draft
+    return [l for l in layers(reg, kind) if l["publishable"] or draft]
+
+
+def credit_line(layer: dict) -> str:
+    return f"{layer['label']}: {layer['attribution']} ({layer['licence']}; {layer['vintage']})"

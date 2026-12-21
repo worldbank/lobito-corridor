@@ -75,15 +75,15 @@
 848214908,Icolo e Bengo,Angola,Icolo e Bengo
 849256126,Icolo e Bengo,Angola,Icolo e Bengo
 854911982,Icolo e Bengo,Angola,Icolo e Bengo
-819812501,Luanda-Norte,Angola,Luanda-Norte
-819835231,Luanda-Norte,Angola,Luanda-Norte
-822783086,Luanda-Norte,Angola,Luanda-Norte
-830296686,Luanda-Norte,Angola,Luanda-Norte
-839182446,Luanda-Norte,Angola,Luanda-Norte
-844916256,Luanda-Norte,Angola,Luanda-Norte
-848214908,Luanda-Norte,Angola,Luanda-Norte
-849256126,Luanda-Norte,Angola,Luanda-Norte
-854911982,Luanda-Norte,Angola,Luanda-Norte
+819812501,Luanda-Norte,Angola,Lunda Norte
+819835231,Luanda-Norte,Angola,Lunda Norte
+822783086,Luanda-Norte,Angola,Lunda Norte
+830296686,Luanda-Norte,Angola,Lunda Norte
+839182446,Luanda-Norte,Angola,Lunda Norte
+844916256,Luanda-Norte,Angola,Lunda Norte
+848214908,Luanda-Norte,Angola,Lunda Norte
+849256126,Luanda-Norte,Angola,Lunda Norte
+854911982,Luanda-Norte,Angola,Lunda Norte
 819812501,Uíge,Angola,Uíge
 819835231,Uíge,Angola,Uíge
 822783086,Uíge,Angola,Uíge
@@ -180,7 +180,6 @@
 843917295,Eastern,Zambia,Eastern
 843931894,Eastern,Zambia,Eastern
 844087550,Eastern,Zambia,Eastern
-860890016,Eastern,Zambia,Eastern
 824680168,Lusaka,Zambia,Lusaka
 826272422,Lusaka,Zambia,Lusaka
 830037019,Lusaka,Zambia,Lusaka
@@ -193,7 +192,6 @@
 843931894,Lusaka,Zambia,Lusaka
 844083475,Lusaka,Zambia,Lusaka
 844087550,Lusaka,Zambia,Lusaka
-860890016,Lusaka,Zambia,Lusaka
 824680168,Muchinga,Zambia,Muchinga
 826272422,Muchinga,Zambia,Muchinga
 830037019,Muchinga,Zambia,Muchinga
@@ -205,7 +203,6 @@
 843917295,Muchinga,Zambia,Muchinga
 843931894,Muchinga,Zambia,Muchinga
 844087550,Muchinga,Zambia,Muchinga
-860890016,Muchinga,Zambia,Muchinga
 824680168,Northern,Zambia,Northern
 826272422,Northern,Zambia,Northern
 830037019,Northern,Zambia,Northern
@@ -218,7 +215,6 @@
 843917295,Northern,Zambia,Northern
 843931894,Northern,Zambia,Northern
 844087550,Northern,Zambia,Northern
-860890016,Northern,Zambia,Northern
 824680168,Southern,Zambia,Southern
 826272422,Southern,Zambia,Southern
 830037019,Southern,Zambia,Southern
@@ -230,7 +226,6 @@
 843917295,Southern,Zambia,Southern
 843931894,Southern,Zambia,Southern
 844087550,Southern,Zambia,Southern
-860890016,Southern,Zambia,Southern
 824680168,Western,Zambia,Western
 826272422,Western,Zambia,Western
 830037019,Western,Zambia,Western
@@ -241,7 +236,6 @@
 843917295,Western,Zambia,Western
 843931894,Western,Zambia,Western
 844087550,Western,Zambia,Western
-860890016,Western,Zambia,Western
 819812501,Moxico,Angola,Moxico
 819835231,Moxico,Angola,Moxico
 822783086,Moxico,Angola,Moxico
@@ -352,7 +346,6 @@
 843917295,Central,Zambia,Central
 843931894,Central,Zambia,Central
 844087550,Central,Zambia,Central
-860890016,Central,Zambia,Central
 824680168,Copperbelt,Zambia,Copperbelt
 826272422,Copperbelt,Zambia,Copperbelt
 830037019,Copperbelt,Zambia,Copperbelt
@@ -369,7 +362,6 @@
 844083475,Copperbelt,Zambia,Copperbelt
 844087550,Copperbelt,Zambia,Copperbelt
 846197332,Copperbelt,Zambia,Copperbelt
-860890016,Copperbelt,Zambia,Copperbelt
 824680168,Luapula,Zambia,Luapula
 826272422,Luapula,Zambia,Luapula
 830037019,Luapula,Zambia,Luapula
@@ -382,7 +374,6 @@
 843931894,Luapula,Zambia,Luapula
 844087550,Luapula,Zambia,Luapula
 846197332,Luapula,Zambia,Luapula
-860890016,Luapula,Zambia,Luapula
 824680168,North-Western,Zambia,North-Western
 826272422,North-Western,Zambia,North-Western
 830037019,North-Western,Zambia,North-Western
@@ -397,13 +388,11 @@
 843931894,North-Western,Zambia,North-Western
 844087550,North-Western,Zambia,North-Western
 846197332,North-Western,Zambia,North-Western
-860890016,North-Western,Zambia,North-Western
 819469864,Bié,Angola,Bié
 838562263,Bié,Angola,Bié
 841990889,Bié,Angola,Bié
 854906830,Bié,Angola,Bié
 854914967,Bié,Angola,Bié
-869917159,Bié,Angola,Bié
 819453645,Moxico,Angola,Moxico
 819469864,Moxico,Angola,Moxico
 838562263,Moxico,Angola,Moxico
@@ -429,23 +418,14 @@
 854914967,Huambo,Angola,Huambo
 819453645,Luanda-Sul,Angola,Lunda Sul
 854914967,Luanda-Sul,Angola,Lunda Sul
-869917159,Luanda-Sul,Angola,Lunda Sul
-827761204,Haut-Katanga,DRC,Haut-Katanga
-829901197,Haut-Katanga,DRC,Haut-Katanga
 829909409,Haut-Katanga,DRC,Haut-Katanga
 841938460,Haut-Katanga,DRC,Haut-Katanga
 842011839,Haut-Katanga,DRC,Haut-Katanga
-864147660,Haut-Katanga,DRC,Haut-Katanga
-827761204,Lualaba,DRC,Lualaba
-829901197,Lualaba,DRC,Lualaba
 829909409,Lualaba,DRC,Lualaba
-838967080,Lualaba,DRC,Lualaba
 841938460,Lualaba,DRC,Lualaba
 842002646,Lualaba,DRC,Lualaba
 842008292,Lualaba,DRC,Lualaba
 842011839,Lualaba,DRC,Lualaba
-864147660,Lualaba,DRC,Lualaba
-827761204,Haut-Lomami,DRC,Haut-Lomami
 818354773,Central,Zambia,Central
 818412249,Central,Zambia,Central
 825789701,Central,Zambia,Central

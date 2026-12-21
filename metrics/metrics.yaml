@@ -9,6 +9,22 @@ tables:
     municipality: {table: bridge_activity_municipality, column: municipality}
     project_type: {table: bridge_activity_project_type, column: project_type}
     cofinancier:  {table: bridge_activity_cofinancier,  column: cofinancier}
+    district:     {table: link_activity_adm2, column: adm2_code, alias: lk}   # allocation link (adm2.py); alias used by allocated_funding_usd
+  extra:                                    # also loaded by MetricEngine.from_dir
+    - link_activity_adm2                    # activity_id, adm2_code, funding_alloc_usd, activity_share (allocation, radius-free)
+    - dim_adm2                              # one row per district: names/codes + dist_to_rail[_existing]_km, ...
+    - adm2_rail_share                       # adm2_code, network, radius_km, share_area_pct (long form for the area rule)
+  optional:                                 # loaded by MetricEngine.from_dir only if the file exists
+    - summary_validation_status             # public bundle only: validation_status, activities, total_funding_usd, corridor_funding_usd
+                                            # counted on ALL submissions before --approved-only (aggregates only, no activity rows)
+    - adm2_layers                           # registry district variables (layers/layers.yaml): adm2_code + one column per layer
+                                            # public: adm2_layers.csv; processed: adm2_layers.parquet
+    - adm2_layers_draft                     # DRAFT layers (licence pending), only in data/staging/: from_dir(..., extra_dirs=[staging])
+    - adm2_zone_totals                      # exact totals inside each rail buffer per district piece (scripts/build_layers.py)
+
+places:                                     # place dimensions of district-grain metrics: filter / group-by name -> dim_adm2 column
+  country:  {column: country_label}         # Angola, DRC, Zambia (the dashboard's spelling; adm2.with_place_labels)
+  province: {column: province_label}        # province_clean spelling where the activity data uses the province, else ADM1 name
 
 dimensions:                                 # columns of dim_activity usable for group-by / filters
   country:            {column: country,                label: Country}
@@ -20,8 +36,45 @@ dimensions:                                 # columns of dim_activity usable for
   lead_agency:        {column: lead_agency_simplified, label: Lead implementation agency}
   scope:              {column: scope,                  label: Geographic scoping}
   validation_status:  {column: validation_status,      label: KoBo validation status}
+  activity:           {column: activity_id,            label: Activity}
   start_year:         {column: start_year,             label: Start year}
   project_name:       {column: project_name,           label: Activity}
+
+fragments:                                  # reusable SQL, written {{name}} inside a metric's sql
+  # A district (alias d = dim_adm2) is inside the selected region. Params: :rule :network :radius_km :min_share_pct.
+  in_region: >-
+    CASE :rule
+      WHEN 'polygon'  THEN (CASE :network WHEN 'existing' THEN d.dist_to_rail_existing_km
+                            ELSE d.dist_to_rail_km END) <= :radius_km
+      WHEN 'centroid' THEN (CASE :network WHEN 'existing' THEN d.dist_centroid_to_rail_existing_km
+                            ELSE d.dist_centroid_to_rail_km END) <= :radius_km
+      WHEN 'area_share' THEN EXISTS (SELECT 1 FROM adm2_rail_share s
+                            WHERE s.adm2_code = d.adm2_code AND s.network = :network
+                              AND s.radius_km = :radius_km AND s.share_area_pct >= :min_share_pct)
+    END
+  # ---- per-district values for district-grain metrics (alias d = dim_adm2; see `places` and engine docstring)
+  d_population: COALESCE((SELECT v.population FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  d_road_km_major: COALESCE((SELECT v.road_km_major FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  d_road_km_all: COALESCE((SELECT v.road_km_all FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  d_mines_count: COALESCE((SELECT v.mines_count FROM adm2_layers_draft v WHERE v.adm2_code = d.adm2_code), 0)
+  # corridor funding allocated to district d by the activities that pass the ACTIVITY filters ({{activity_filter}})
+  d_funding: >-
+    COALESCE((SELECT SUM(l.funding_alloc_usd) FROM link_activity_adm2 l JOIN dim_activity a ON a.activity_id = l.activity_id
+              WHERE l.adm2_code = d.adm2_code AND {{activity_filter}}), 0)
+  # district value restricted to the selected region (0 outside it)
+  r_population: CASE WHEN {{in_region}} THEN {{d_population}} ELSE 0 END
+  r_area_km2: CASE WHEN {{in_region}} THEN d.area_km2 ELSE 0 END
+  r_funding: CASE WHEN {{in_region}} THEN {{d_funding}} ELSE 0 END
+  # exact part of district d inside the rail buffer of radius :radius_km, network :network (adm2_zone_totals)
+  z_population: >-
+    COALESCE((SELECT z.population FROM adm2_zone_totals z
+              WHERE z.adm2_code = d.adm2_code AND z.network = :network AND z.radius_km = :radius_km), 0)
+  z_road_km_major: >-
+    COALESCE((SELECT z.road_km_major FROM adm2_zone_totals z
+              WHERE z.adm2_code = d.adm2_code AND z.network = :network AND z.radius_km = :radius_km), 0)
+  z_road_km_all: >-
+    COALESCE((SELECT z.road_km_all FROM adm2_zone_totals z
+              WHERE z.adm2_code = d.adm2_code AND z.network = :network AND z.radius_km = :radius_km), 0)
 
 metrics:
   mapped_activities:
@@ -82,3 +135,312 @@ metrics:
     dax: DIVIDE ( [Total Activities Funding (USD)], CALCULATE ( [Total Activities Funding (USD)], ALL ( dim_activity ) ) )
     format: percent
     note: "Denominator ignores filters (matches DAX ALL). Replace with ALLSELECTED if you want share-of-visible."
+
+  # ---- geography (needs ADM2_UNIVERSE = "all": dim_adm2 must carry the railway variables) ---------------
+  corridor_funding_within_radius_usd:
+    label: Corridor funding within R km of the railway (USD)
+    params: &region_params
+      radius_km: 100                                            # any value for polygon/centroid; area_share: a radius in config.RAIL_BUFFER_KM (25..300 step 25)
+      rule: {default: polygon, choices: [polygon, centroid, area_share]}
+      network: {default: corridor, choices: [corridor, existing]}   # corridor = incl. the proposed Zambia link
+      min_share_pct: 50                                         # only for rule = area_share
+    requires: &region_requires
+      - table: dim_adm2
+        column: dist_to_rail_km
+        message: >-
+          needs the railway variables in dim_adm2, i.e. a pipeline run with ADM2_UNIVERSE = "all" (config.py).
+          With ADM2_UNIVERSE = "corridor140" there is no distance to filter on.
+    checks: &region_checks
+      - when: {rule: area_share}
+        param: radius_km
+        values_from: {table: adm2_rail_share, column: radius_km}
+        message: area_share is only precomputed for the radii in config.RAIL_BUFFER_KM
+    sql: >-
+      SUM((SELECT COALESCE(SUM(l.funding_alloc_usd), 0) FROM link_activity_adm2 l
+           JOIN dim_adm2 d ON d.adm2_code = l.adm2_code
+           WHERE l.activity_id = a.activity_id AND {{in_region}}))
+    dax: >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Rule = SELECTEDVALUE ( 'Selection rule'[Rule], "polygon" )
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      VAR MinShare = 50
+      RETURN CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ),
+        FILTER ( dim_adm2, SWITCH ( Rule,
+          "polygon",  IF ( Existing, dim_adm2[dist_to_rail_existing_km], dim_adm2[dist_to_rail_km] ) <= R,
+          "centroid", IF ( Existing, dim_adm2[dist_centroid_to_rail_existing_km], dim_adm2[dist_centroid_to_rail_km] ) <= R,
+          "area_share", CALCULATE ( MAX ( adm2_rail_share[share_area_pct] ),
+                          adm2_rail_share[radius_km] = R,
+                          adm2_rail_share[network] = IF ( Existing, "existing", "corridor" ) ) >= MinShare ) ) )
+    format: usd
+    note: >-
+      Allocated corridor funding (equal split over each activity's districts, adm2.py) summed over districts selected
+      by the rule: polygon = any part within R km (default; reproduces the colleague's 140 districts at R = 100),
+      centroid = centroid within R km, area_share = at least min_share_pct % of the district's area within R km.
+      The allocation never depends on R. Power BI: disconnected tables 'Radius km' (GENERATESERIES(0, 300, 10)),
+      'Selection rule' and 'Rail network'; relationships link_activity_adm2[activity_id] *-1 dim_activity,
+      link_activity_adm2[adm2_code] *-1 dim_adm2, adm2_rail_share[adm2_code] *-1 dim_adm2.
+
+  activities_within_radius:
+    label: Activities with at least one district in the selected region
+    params: *region_params
+    requires: *region_requires
+    checks: *region_checks
+    sql: >-
+      COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM link_activity_adm2 l JOIN dim_adm2 d ON d.adm2_code = l.adm2_code
+                                       WHERE l.activity_id = a.activity_id AND {{in_region}})
+                          THEN a.activity_id END)
+    dax: >-
+      CALCULATE ( DISTINCTCOUNT ( link_activity_adm2[activity_id] ), <same FILTER ( dim_adm2, SWITCH ( Rule, ... ) )
+      as in [Corridor funding within R km of the railway (USD)]> )
+    format: integer
+    note: An activity counts once even if several of its districts are in the region.
+
+  # ---- district-level region metrics (grain: district) ------------------------------------------------
+  # Geographic filters (country, province) select the districts; activity filters (sector, agency, status,
+  # dates, ...) only reach the funding numerator. Group by country / province only. See places: and fragments d_/r_/z_.
+  population_within_radius:
+    label: Population, districts touching the zone (people)
+    grain: district
+    params: *region_params
+    requires:
+      - &region_dist_require
+        table: dim_adm2
+        column: dist_to_rail_km
+        message: needs the railway variables in dim_adm2, i.e. a pipeline run with ADM2_UNIVERSE = "all" (config.py).
+      - &layers_pop_require
+        table: adm2_layers
+        column: population
+        message: needs adm2_layers (scripts/build_layers.py, then the bundle).
+    checks: *region_checks
+    sql: SUM({{r_population}})
+    dax: &region_dax >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Rule = SELECTEDVALUE ( 'Selection rule'[Rule], "polygon" )
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      VAR MinShare = 50
+      VAR Districts = FILTER ( dim_adm2,
+          ( NOT ISFILTERED ( dim_activity[country] ) || dim_adm2[country_label] IN FILTERS ( dim_activity[country] ) )
+          && ( NOT ISFILTERED ( bridge_activity_province[province_clean] )
+               || dim_adm2[province_label] IN FILTERS ( bridge_activity_province[province_clean] ) )
+          && SWITCH ( Rule,
+            "polygon",  IF ( Existing, dim_adm2[dist_to_rail_existing_km], dim_adm2[dist_to_rail_km] ) <= R,
+            "centroid", IF ( Existing, dim_adm2[dist_centroid_to_rail_existing_km], dim_adm2[dist_centroid_to_rail_km] ) <= R,
+            "area_share", CALCULATE ( MAX ( adm2_rail_share[share_area_pct] ), adm2_rail_share[radius_km] = R,
+                            adm2_rail_share[network] = IF ( Existing, "existing", "corridor" ) ) >= MinShare ) )
+      RETURN CALCULATE ( SUM ( adm2_layers[population] ), Districts )
+    format: integer
+    note: >-
+      WorldPop 2025 (R2025A, alpha) population of the districts selected by the rule: with the default rule
+      (any part within R km) these are the districts touching the zone, so the total includes the parts of those
+      districts outside the zone (see population_in_zone for the exact zone total). The country / province filters
+      select the districts; activity filters (sector, agency, status, dates) do not change it. Group by country or
+      province only. Power BI: activity slicers must not cross-filter dim_adm2; the place slicers are read with
+      FILTERS() and applied to dim_adm2[country_label] / [province_label].
+
+  road_km_major_within_radius:
+    label: Major roads, districts touching the zone (km)
+    grain: district
+    params: *region_params
+    requires:
+      - *region_dist_require
+      - &layers_road_require
+        table: adm2_layers
+        column: road_km_major
+        message: needs adm2_layers (scripts/build_layers.py, then the bundle).
+    checks: *region_checks
+    sql: SUM(CASE WHEN {{in_region}} THEN {{d_road_km_major}} ELSE 0 END)
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers[road_km_major] ), Districts )"
+    format: integer
+    note: >-
+      OSM motorway, trunk, primary, secondary (+ links) inside the selected districts (districts touching the zone
+      with the default rule). Place filters select districts; activity filters do not change it.
+
+  road_km_all_within_radius:
+    label: All vehicle roads, districts touching the zone (km)
+    grain: district
+    params: *region_params
+    requires: [*region_dist_require, *layers_road_require]
+    checks: *region_checks
+    sql: SUM(CASE WHEN {{in_region}} THEN {{d_road_km_all}} ELSE 0 END)
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers[road_km_all] ), Districts )"
+    format: integer
+    note: >-
+      OSM vehicle road classes (layers.yaml vehicle_roads) inside the selected districts. Place filters select
+      districts; activity filters do not change it.
+
+  mines_count_within_radius:
+    label: Mines, districts touching the zone (DRAFT, historical, not a current register)
+    grain: district
+    params: *region_params
+    requires:
+      - *region_dist_require
+      - table: adm2_layers_draft
+        column: mines_count
+        message: needs adm2_layers_draft (data/staging/, shown only with LOCOMOTIV_SHOW_DRAFT=1).
+    checks: *region_checks
+    sql: SUM(CASE WHEN {{in_region}} THEN {{d_mines_count}} ELSE 0 END)
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers_draft[mines_count] ), Districts )"
+    format: integer
+    note: >-
+      DRAFT, licence pending: mines and quarries (USGS 2004 and ~2018 CSV, merged; layers.yaml mines_count) in the
+      selected districts. Place filters select districts; activity filters do not change it.
+
+  funding_in_selected_districts_usd:
+    label: Corridor funding allocated to the selected districts (USD)
+    grain: district
+    params: *region_params
+    requires: [*region_dist_require]
+    checks: *region_checks
+    sql: SUM({{r_funding}})
+    dax: >-
+      <VARs and Districts as in population_within_radius>
+      RETURN CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ), Districts,
+                         REMOVEFILTERS ( dim_activity[country] ), REMOVEFILTERS ( bridge_activity_province ) )
+    format: usd
+    note: >-
+      Corridor funding allocated (equal split over each activity's districts, adm2.py) to the districts selected by
+      the rule and by the country / province filters, from the activities that pass the activity filters (sector,
+      agency, status, dates). Differs from corridor_funding_within_radius_usd only when a place filter is set: that
+      metric keeps the activities OF the selected country (all their districts); this one keeps the districts IN it
+      (any activity's share). The numerator of funding_per_1000_people_within_radius.
+
+  funding_per_1000_people_within_radius:
+    label: Corridor funding per 1,000 people, districts touching the zone (USD)
+    grain: district
+    params: *region_params
+    requires: [*region_dist_require, *layers_pop_require]
+    checks: *region_checks
+    sql: 1000.0 * SUM({{r_funding}}) / NULLIF(SUM({{r_population}}), 0)
+    dax: >-
+      DIVIDE ( [Corridor funding allocated to the selected districts (USD)] * 1000,
+               [Population, districts touching the zone (people)] )
+    format: usd
+    note: >-
+      1,000 x funding_in_selected_districts_usd / population_within_radius: the funding follows every filter
+      (places select the districts, activity filters select the activities), the population follows only the place
+      filters (all people of the selected districts, whatever activities are shown). A ratio of sums, never an
+      average of district ratios. Funding is split equally over each activity's districts, so this is indicative.
+      Population: WorldPop R2025A (alpha).
+
+  population_density_within_radius:
+    label: Population density, districts touching the zone (people per km2)
+    grain: district
+    params: *region_params
+    requires: [*region_dist_require, *layers_pop_require]
+    checks: *region_checks
+    sql: SUM({{r_population}}) * 1.0 / NULLIF(SUM({{r_area_km2}}), 0)
+    dax: >-
+      <VARs and Districts as in population_within_radius>
+      RETURN DIVIDE ( CALCULATE ( SUM ( adm2_layers[population] ), Districts ), CALCULATE ( SUM ( dim_adm2[area_km2] ), Districts ) )
+    format: decimal1
+    note: >-
+      Population / area (dim_adm2.area_km2, equal-area projection) of the selected districts: a ratio of sums, not
+      an average of district densities. Place filters select districts; activity filters do not change it.
+      Population: WorldPop R2025A (alpha).
+
+  # ---- exact totals inside the zone (rail buffer of R km), from adm2_zone_totals (grain: district) ---------
+  population_in_zone:
+    label: Population inside the zone (exact, people)
+    grain: district
+    params: &zone_params
+      radius_km: 100                                            # a radius of config.RAIL_BUFFER_KM (25..300 step 25)
+      network: {default: corridor, choices: [corridor, existing]}
+    requires:
+      - &zone_require
+        table: adm2_zone_totals
+        column: population
+        message: needs adm2_zone_totals (scripts/build_layers.py, then the bundle).
+    checks: &zone_checks
+      - param: radius_km
+        values_from: {table: adm2_zone_totals, column: radius_km}
+        message: zone totals are only computed for the radii in config.RAIL_BUFFER_KM
+    sql: SUM({{z_population}})
+    dax: &zone_dax >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Net = SELECTEDVALUE ( 'Rail network'[Network], "corridor" )
+      VAR Places = FILTER ( dim_adm2,
+          ( NOT ISFILTERED ( dim_activity[country] ) || dim_adm2[country_label] IN FILTERS ( dim_activity[country] ) )
+          && ( NOT ISFILTERED ( bridge_activity_province[province_clean] )
+               || dim_adm2[province_label] IN FILTERS ( bridge_activity_province[province_clean] ) ) )
+      RETURN CALCULATE ( SUM ( adm2_zone_totals[population] ), Places,
+                         adm2_zone_totals[radius_km] = R, adm2_zone_totals[network] = Net )
+    format: integer
+    note: >-
+      People living inside the rail buffer of R km (rail_buffers[_existing]) within Angola, DRC and Zambia: each
+      district clipped to the buffer, raster cells counted when their centre is inside (as for the district totals).
+      No selection rule: the zone itself. Place filters select districts; activity filters do not change it.
+      Power BI: relationship adm2_zone_totals[adm2_code] *-1 dim_adm2[adm2_code].
+
+  road_km_major_in_zone:
+    label: Major roads inside the zone (exact, km)
+    grain: district
+    params: *zone_params
+    requires:
+      - {table: adm2_zone_totals, column: road_km_major, message: "needs adm2_zone_totals (scripts/build_layers.py, then the bundle)."}
+    checks: *zone_checks
+    sql: SUM({{z_road_km_major}})
+    dax: "<VARs and Places as in population_in_zone> RETURN CALCULATE ( SUM ( adm2_zone_totals[road_km_major] ), Places, adm2_zone_totals[radius_km] = R, adm2_zone_totals[network] = Net )"
+    format: integer
+    note: OSM major roads cut at the buffer edge (equal-area projection). Place filters select districts.
+
+  road_km_all_in_zone:
+    label: All vehicle roads inside the zone (exact, km)
+    grain: district
+    params: *zone_params
+    requires:
+      - {table: adm2_zone_totals, column: road_km_all, message: "needs adm2_zone_totals (scripts/build_layers.py, then the bundle)."}
+    checks: *zone_checks
+    sql: SUM({{z_road_km_all}})
+    dax: "<VARs and Places as in population_in_zone> RETURN CALCULATE ( SUM ( adm2_zone_totals[road_km_all] ), Places, adm2_zone_totals[radius_km] = R, adm2_zone_totals[network] = Net )"
+    format: integer
+    note: OSM vehicle roads cut at the buffer edge (equal-area projection). Place filters select districts.
+  allocated_funding_usd:
+    label: Corridor funding allocated to the district (USD)
+    requires_by: [district]
+    sql: SUM(lk.funding_alloc_usd)
+    dax: SUM ( link_activity_adm2[funding_alloc_usd] )
+    format: usd
+    note: >-
+      Only meaningful grouped by district. Each activity's corridor funding split equally over its districts
+      (adm2.py); summing over all districts gives the corridor funding of activities with a matched location.
+
+  activity_start_date:
+    label: Start date
+    sql: MIN(a.start_date)
+    dax: MIN ( dim_activity[start_date] )
+    format: date
+    note: Grouped by activity this is the activity's start date; ungrouped, the earliest start date.
+
+  activity_end_date:
+    label: Expected end date
+    sql: MAX(a.end_date)
+    dax: MAX ( dim_activity[end_date] )
+    format: date
+    note: Grouped by activity this is the activity's expected end date; ungrouped, the latest end date.
+  activities_awaiting_validation:
+    label: Activities awaiting validation (not shown)
+    note: >-
+      Submissions whose KoBo validation status is 'Not set', counted on ALL submissions from the bundle's
+      summary_validation_status table (they are not in dim_activity when the bundle is built with --approved-only).
+      Not affected by the dashboard filters; 'On Hold' and 'Not Approved' are not counted. Query it without filters.
+    requires: &summary_requires
+      - table: summary_validation_status
+        column: activities
+        message: >-
+          needs summary_validation_status.csv, which only scripts/build_public_bundle.py writes (load data/public/).
+    sql: MAX((SELECT COALESCE(SUM(v.activities), 0) FROM summary_validation_status v WHERE v.validation_status = 'Not set'))
+    dax: >-
+      CALCULATE ( SUM ( summary_validation_status[activities] ),
+                  summary_validation_status[validation_status] = "Not set" )   -- disconnected table: slicers do not apply
+    format: integer
+  funding_awaiting_validation_usd:
+    label: Total funding of activities awaiting validation (USD)
+    note: >-
+      Total funding ('Total funding allocated to this project') of the 'Not set' submissions, from
+      summary_validation_status. Not affected by the dashboard filters. Query it without filters.
+    requires: *summary_requires
+    sql: MAX((SELECT COALESCE(SUM(v.total_funding_usd), 0) FROM summary_validation_status v WHERE v.validation_status = 'Not set'))
+    dax: >-
+      CALCULATE ( SUM ( summary_validation_status[total_funding_usd] ),
+                  summary_validation_status[validation_status] = "Not set" )
+    format: usd

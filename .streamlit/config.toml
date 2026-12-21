@@ -1,0 +1,8 @@
+# Read by `streamlit run` from the folder it is started in: run the app from the repo root
+#   uv run streamlit run app/streamlit_app.py
+# Option documented for Streamlit 1.68 (docs.streamlit.io/develop/api-reference/configuration/config.toml);
+# in 1.68 it is passed to uvicorn as ws_per_message_deflate.
+
+[server]
+# The map sends ~3.9 MB of GeoJSON per rerun; permessage-deflate brings it to ~1.1 MB on the wire.
+enableWebsocketCompression = true
