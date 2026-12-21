@@ -11,9 +11,13 @@ Reusable SQL fragments live under `fragments:` in metrics.yaml and are written {
 
 Grain. Most metrics are activity-grain: one SQL over dim_activity (alias a); every filter restricts activities.
 Metrics with `grain: district` are computed over dim_adm2 (alias d), one row per district:
-* the place filters (spec `places`: country, province) select districts; group-by is allowed on places only;
+* the place filters (spec `places`: country, province) select districts; group-by is allowed on places and on
+  `adm2_code` (one row per district, e.g. for the gap ratio table); no activity dimension;
 * every other filter (sector, agency, status, dates, ...) is applied where the metric writes {{activity_filter}}
-  (a predicate on alias a, e.g. inside the funding numerator) and nowhere else.
+  (a predicate on alias a, e.g. inside the funding numerator) and nowhere else;
+* region totals: a metric may take SUM(SUM(x)) OVER (...) over the grouped rows. Districts outside the region
+  carry 0 in the r_* fragments, so OVER () is the region total; OVER (PARTITION BY ...) gives the total per
+  country (gap_scope = country). Used by the gap-ratio metrics (metrics.yaml), which must match funding_gap().
 Activity-grain and district-grain metrics cannot be mixed in one query() call.
 
 Concurrency (Streamlit): build ONE engine (tables loaded once) and give each session `engine.for_session()`,
@@ -34,6 +38,7 @@ def load_spec(path: Path = DEFAULT_SPEC) -> dict:
 
 
 ACTIVITY_FILTER = "activity_filter"     # {{activity_filter}}: activity predicate inside district-grain metrics
+DISTRICT_KEY = "adm2_code"              # group-by key for district-grain metrics (one row per district)
 
 
 def funding_gap(districts: pd.DataFrame, scope: str = "region", min_pop: float = MIN_POP_GAP_RATIO) -> pd.DataFrame:
@@ -237,15 +242,16 @@ class MetricEngine:
 
     def _district_sql(self, metrics, by, filters, start_from, start_to, metric_params):
         places = self.spec.get("places", {})
-        bad = [d for d in by if d not in places]
+        bad = [d for d in by if d not in places and d != DISTRICT_KEY]
         if bad:
             raise ValueError(
-                f"District-level metric(s) {metrics} can be grouped only by place ({sorted(places)}), not by {bad}: "
-                f"they total districts (population, roads, funding allocated to districts), and an activity "
-                f"dimension does not split districts. Use the activity filters instead, or an activity-level metric.")
+                f"District-level metric(s) {metrics} can be grouped only by place ({sorted(places)}) or by "
+                f"{DISTRICT_KEY}, not by {bad}: they total districts (population, roads, funding allocated to "
+                f"districts), and an activity dimension does not split districts. Use the activity filters instead, "
+                f"or an activity-level metric.")
         select, group, where, params, select_params = [], [], [], [], []
         for d in by:
-            col = f'd.{places[d]["column"]}'
+            col = f'd.{DISTRICT_KEY}' if d == DISTRICT_KEY else f'd.{places[d]["column"]}'
             select.append(f'{col} AS "{d}"'); group.append(col)
         for d, vals in (filters or {}).items():
             if d not in places:

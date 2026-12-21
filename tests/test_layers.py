@@ -191,7 +191,7 @@ def _map(monkeypatch, draft: bool):
 @pytest.mark.parametrize("draft", [False, True])
 def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
-    values = ["funding"] + [l["id"] for l in L.visible_layers(REG, "district_variable", draft)]
+    values = ["funding", "gap_ratio"] + [l["id"] for l in L.visible_layers(REG, "district_variable", draft)]
     assert len(at.sidebar.radio(key="l_colour").options) == len(values)
     for v in values:
         at.sidebar.radio(key="l_colour").set_value(v)
@@ -203,9 +203,11 @@ def test_app_loads_every_layer(monkeypatch, draft):
         ids = [l["id"] for l in spec["layers"]]
         assert ids[-1] == "rail" and ids[:3] == ["districts", "buffer", "selected"]
         assert [i for i in ids if i.startswith("overlay_")] == [f"overlay_{l['id']}" for l in L.visible_layers(REG, "overlay", draft)]
-        if v != "funding":
+        legend = " ".join(m.value for m in at.markdown)
+        if v == "gap_ratio":
+            assert "Funding gap ratio" in legend and "indicative: equal split of funding over districts" in legend
+        elif v != "funding":
             layer = L.by_id(REG)[v]
-            legend = " ".join(m.value for m in at.markdown)
             assert layer["units"] in legend and layer["vintage"] in legend and f"{layer['scale']} colour scale" in legend
             assert layer["label"] in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
 

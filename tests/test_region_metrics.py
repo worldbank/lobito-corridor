@@ -326,3 +326,19 @@ def test_gap_ratio_not_rated_below_threshold_but_counted_in_totals(q):
     assert (~g.rated).any()  # the test is only meaningful if some district is below the threshold
     assert g.shortfall_usd.sum() == pytest.approx(0.0, abs=1e-6)
 
+
+
+@pytest.mark.parametrize("radius", [100, 175])
+@pytest.mark.parametrize("scope", ["region", "country"])
+@pytest.mark.parametrize("with_sector", [False, True])
+def test_registry_gap_metrics_by_district_equal_funding_gap(q, data, radius, scope, with_sector):
+    filters = {"sector": [top_sector(data)]} if with_sector else None
+    ref = funding_gap(q.district_table(filters=filters, metric_params={"radius_km": radius}), scope=scope)
+    ref = ref.set_index("adm2_code")
+    reg = q.query(["gap_ratio", "funding_per_person_usd", "funding_shortfall_usd"], by=["adm2_code"],
+                  filters=filters, metric_params={"radius_km": radius, "gap_scope": scope}).set_index("adm2_code")
+    got = reg.loc[ref.index]
+    for col, ref_col in [("gap_ratio", "gap_ratio"), ("funding_per_person_usd", "funding_per_person"),
+                         ("funding_shortfall_usd", "shortfall_usd")]:
+        assert got[col].astype(float).values == pytest.approx(ref[ref_col].astype(float).values,
+                                                              rel=1e-9, abs=1e-9, nan_ok=True), col

@@ -67,8 +67,8 @@ def test_colour_is_radio_not_selectbox():
     assert not any(s.key == "l_colour" for s in at.sidebar.selectbox)
     radio = at.sidebar.radio(key="l_colour")
     dvars = L.layers(REG, "district_variable", publishable=True)
-    assert len(radio.options) == 1 + len(dvars)
-    assert "Allocated corridor funding" in radio.options
+    assert len(radio.options) == 2 + len(dvars)
+    assert "Allocated corridor funding" in radio.options and "Funding gap ratio" in radio.options
     radio.set_value("population")
     at.run()
     assert not at.exception
@@ -156,3 +156,27 @@ def test_map_region_kpis_match_metric_layer(filters, radius):
         assert "Caveat" in shown[lab].proto.help
     assert "equally" in shown["Corridor funding per 1,000 people, districts touching the zone"].proto.help
     assert "alpha" in shown["Population, districts touching the zone"].proto.help
+
+
+def test_gap_ratio_scope_radio_and_ranked_table():
+    at = run("Map")
+    assert not any(r.key == "m_gap_scope" for r in at.sidebar.radio)      # only when the gap ratio is coloured
+    at.radio(key="l_colour").set_value("gap_ratio")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    scope = at.sidebar.radio(key="m_gap_scope")
+    assert list(scope.options) == ["the selected region", "each country"]
+    table = at.dataframe[0].value
+    assert list(table.columns)[:3] == ["District", "Province", "Country"]
+    assert len(table) > 0 and table["Shortfall (USD)"].is_monotonic_decreasing
+    assert table["Gap ratio"].notna().all()
+    scope.set_value("country")
+    at.run()
+    assert not at.exception
+
+
+def test_district_tooltip_has_gap_lines_for_region_districts():
+    at = run("Map")
+    districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
+    tips = [f["properties"]["tip"] for f in districts["data"]["features"] if "In selected region: yes" in f["properties"]["tip"]]
+    assert tips and all("Gap ratio: " in t and "Funding per person: " in t for t in tips)

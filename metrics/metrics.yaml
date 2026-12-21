@@ -338,6 +338,139 @@ metrics:
       an average of district densities. Place filters select districts; activity filters do not change it.
       Population: WorldPop R2025A (alpha).
 
+  # ---- funding gap ratio per district (grain: district; group by adm2_code, one row per district) ------------
+  # Region totals are window functions over the grouped district rows: districts outside the region carry 0 in
+  # the r_* fragments, so OVER () is the region total and OVER (PARTITION BY country) the country total.
+  # Matches metrics.funding_gap() (the reference implementation, tests/test_region_metrics.py).
+  gap_ratio:
+    label: Funding gap ratio (funding share / population share)
+    grain: district
+    params: &gap_params
+      radius_km: 100
+      rule: {default: polygon, choices: [polygon, centroid, area_share]}
+      network: {default: corridor, choices: [corridor, existing]}
+      min_share_pct: 50
+      gap_scope: {default: region, choices: [region, country]}    # compare with the districts of the region / of each country
+      min_pop_gap: 10000                                          # districts below this population: NULL ratio, still in totals
+    requires: [*region_dist_require, *layers_pop_require]
+    checks: *region_checks
+    sql: >-
+      CASE WHEN MAX(CASE WHEN {{in_region}} THEN 1 ELSE 0 END) = 1 AND SUM({{d_population}}) >= :min_pop_gap THEN
+        (SUM({{r_funding}}) / NULLIF(SUM({{r_population}}), 0))
+        / NULLIF(SUM(SUM({{r_funding}})) OVER (PARTITION BY CASE WHEN :gap_scope = 'country' THEN MAX(d.country_label) ELSE '' END)
+                 / NULLIF(SUM(SUM({{r_population}})) OVER (PARTITION BY CASE WHEN :gap_scope = 'country' THEN MAX(d.country_label) ELSE '' END), 0), 0)
+      END
+    dax: >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Rule = SELECTEDVALUE ( 'Selection rule'[Rule], "polygon" )
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      VAR MinShare = 50
+      VAR MinPop = 10000
+      VAR CountryScope = SELECTEDVALUE ( 'Gap scope'[Scope], "region" ) = "country"
+      VAR Country = SELECTEDVALUE ( dim_adm2[country_label] )
+      VAR AllDistricts = FILTER ( ALL ( dim_adm2 ),
+          ( NOT ISFILTERED ( dim_activity[country] ) || dim_adm2[country_label] IN FILTERS ( dim_activity[country] ) )
+          && ( NOT ISFILTERED ( bridge_activity_province[province_clean] )
+               || dim_adm2[province_label] IN FILTERS ( bridge_activity_province[province_clean] ) )
+          && SWITCH ( Rule,
+            "polygon",  IF ( Existing, dim_adm2[dist_to_rail_existing_km], dim_adm2[dist_to_rail_km] ) <= R,
+            "centroid", IF ( Existing, dim_adm2[dist_centroid_to_rail_existing_km], dim_adm2[dist_centroid_to_rail_km] ) <= R,
+            "area_share", CALCULATE ( MAX ( adm2_rail_share[share_area_pct] ), adm2_rail_share[radius_km] = R,
+                            adm2_rail_share[network] = IF ( Existing, "existing", "corridor" ) ) >= MinShare ) )
+      VAR Comparison = IF ( CountryScope, FILTER ( AllDistricts, dim_adm2[country_label] = Country ), AllDistricts )
+      VAR InRegion = COUNTROWS ( FILTER ( AllDistricts, dim_adm2[adm2_code] = SELECTEDVALUE ( dim_adm2[adm2_code] ) ) ) > 0
+      VAR Pop = CALCULATE ( SUM ( adm2_layers[population] ) )
+      VAR Fund = CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ),
+                             REMOVEFILTERS ( dim_activity[country] ), REMOVEFILTERS ( bridge_activity_province ) )
+      VAR TotFund = CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ), Comparison,
+                                REMOVEFILTERS ( dim_activity[country] ), REMOVEFILTERS ( bridge_activity_province ) )
+      VAR TotPop = CALCULATE ( SUM ( adm2_layers[population] ), Comparison )
+      RETURN IF ( InRegion && Pop >= MinPop, DIVIDE ( DIVIDE ( Fund, Pop ), DIVIDE ( TotFund, TotPop ) ) )
+    format: decimal2
+    note: >-
+      Funding share / population share: (F_i / P_i) / (sum F / sum P) over the districts of the comparison area
+      (gap_scope region: the selected region; country: the same country within it). F_i = corridor funding allocated
+      to the district (equal split of each activity's funding over its districts, adm2.py), so ratios are indicative.
+      P_i = whole-district WorldPop R2025A (alpha) population. 1 = the district gets its population share; below 1
+      = under-funded. Not rated (NULL) below min_pop_gap people, but these districts still count in the totals.
+      Only districts in the region are rated. Group by adm2_code. A ratio of sums, never an average of ratios.
+
+  funding_per_person_usd:
+    label: Corridor funding per person, district (USD)
+    grain: district
+    params: *region_params
+    requires: [*region_dist_require, *layers_pop_require]
+    checks: *region_checks
+    sql: SUM({{r_funding}}) / NULLIF(SUM({{r_population}}), 0)
+    dax: >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Rule = SELECTEDVALUE ( 'Selection rule'[Rule], "polygon" )
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      VAR MinShare = 50
+      VAR AllDistricts = FILTER ( ALL ( dim_adm2 ),
+          ( NOT ISFILTERED ( dim_activity[country] ) || dim_adm2[country_label] IN FILTERS ( dim_activity[country] ) )
+          && ( NOT ISFILTERED ( bridge_activity_province[province_clean] )
+               || dim_adm2[province_label] IN FILTERS ( bridge_activity_province[province_clean] ) )
+          && SWITCH ( Rule,
+            "polygon",  IF ( Existing, dim_adm2[dist_to_rail_existing_km], dim_adm2[dist_to_rail_km] ) <= R,
+            "centroid", IF ( Existing, dim_adm2[dist_centroid_to_rail_existing_km], dim_adm2[dist_centroid_to_rail_km] ) <= R,
+            "area_share", CALCULATE ( MAX ( adm2_rail_share[share_area_pct] ), adm2_rail_share[radius_km] = R,
+                            adm2_rail_share[network] = IF ( Existing, "existing", "corridor" ) ) >= MinShare ) )
+      VAR InRegion = COUNTROWS ( FILTER ( AllDistricts, dim_adm2[adm2_code] = SELECTEDVALUE ( dim_adm2[adm2_code] ) ) ) > 0
+      RETURN IF ( InRegion, DIVIDE (
+        CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ), REMOVEFILTERS ( dim_activity[country] ), REMOVEFILTERS ( bridge_activity_province ) ),
+        CALCULATE ( SUM ( adm2_layers[population] ) ) ) )
+    format: usd
+    note: >-
+      Corridor funding allocated to the district (equal split over each activity's districts, adm2.py) divided by its
+      WorldPop R2025A (alpha) population. Rated or not, for districts in the region; NULL outside it or with no people.
+      Indicative. Group by adm2_code.
+
+  funding_shortfall_usd:
+    label: Funding shortfall against population share, district (USD)
+    grain: district
+    params: *gap_params                                           # min_pop_gap is unused here (shortfall counts every district)
+    requires: [*region_dist_require, *layers_pop_require]
+    checks: *region_checks
+    sql: >-
+      CASE WHEN MAX(CASE WHEN {{in_region}} THEN 1 ELSE 0 END) = 1 THEN
+        SUM({{r_population}}) * (SUM(SUM({{r_funding}})) OVER (PARTITION BY CASE WHEN :gap_scope = 'country' THEN MAX(d.country_label) ELSE '' END)
+                                 / NULLIF(SUM(SUM({{r_population}})) OVER (PARTITION BY CASE WHEN :gap_scope = 'country' THEN MAX(d.country_label) ELSE '' END), 0))
+        - SUM({{r_funding}})
+      END
+    dax: >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Rule = SELECTEDVALUE ( 'Selection rule'[Rule], "polygon" )
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      VAR MinShare = 50
+      VAR CountryScope = SELECTEDVALUE ( 'Gap scope'[Scope], "region" ) = "country"
+      VAR Country = SELECTEDVALUE ( dim_adm2[country_label] )
+      VAR AllDistricts = FILTER ( ALL ( dim_adm2 ),
+          ( NOT ISFILTERED ( dim_activity[country] ) || dim_adm2[country_label] IN FILTERS ( dim_activity[country] ) )
+          && ( NOT ISFILTERED ( bridge_activity_province[province_clean] )
+               || dim_adm2[province_label] IN FILTERS ( bridge_activity_province[province_clean] ) )
+          && SWITCH ( Rule,
+            "polygon",  IF ( Existing, dim_adm2[dist_to_rail_existing_km], dim_adm2[dist_to_rail_km] ) <= R,
+            "centroid", IF ( Existing, dim_adm2[dist_centroid_to_rail_existing_km], dim_adm2[dist_centroid_to_rail_km] ) <= R,
+            "area_share", CALCULATE ( MAX ( adm2_rail_share[share_area_pct] ), adm2_rail_share[radius_km] = R,
+                            adm2_rail_share[network] = IF ( Existing, "existing", "corridor" ) ) >= MinShare ) )
+      VAR Comparison = IF ( CountryScope, FILTER ( AllDistricts, dim_adm2[country_label] = Country ), AllDistricts )
+      VAR InRegion = COUNTROWS ( FILTER ( AllDistricts, dim_adm2[adm2_code] = SELECTEDVALUE ( dim_adm2[adm2_code] ) ) ) > 0
+      VAR Pop = CALCULATE ( SUM ( adm2_layers[population] ) )
+      VAR Fund = CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ),
+                             REMOVEFILTERS ( dim_activity[country] ), REMOVEFILTERS ( bridge_activity_province ) )
+      VAR TotFund = CALCULATE ( SUM ( link_activity_adm2[funding_alloc_usd] ), Comparison,
+                                REMOVEFILTERS ( dim_activity[country] ), REMOVEFILTERS ( bridge_activity_province ) )
+      VAR TotPop = CALCULATE ( SUM ( adm2_layers[population] ), Comparison )
+      RETURN IF ( InRegion, Pop * DIVIDE ( TotFund, TotPop ) - Fund )
+    format: usd
+    note: >-
+      Population share of the comparison area's funding minus the funding the district receives:
+      P_i x (sum F / sum P) - F_i. Positive = the district receives less than its population share. Ranking metric
+      for the gap table. Equal split of funding over each activity's districts and WorldPop R2025A (alpha) population
+      make it indicative. Districts in the region only; unrated (small) districts are included, as in the totals.
+      Group by adm2_code.
+
   # ---- exact totals inside the zone (rail buffer of R km), from adm2_zone_totals (grain: district) ---------
   population_in_zone:
     label: Population inside the zone (exact, people)
