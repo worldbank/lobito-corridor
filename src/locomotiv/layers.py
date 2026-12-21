@@ -80,6 +80,12 @@ def validate(reg: dict) -> list[str]:
     for name, ds in datasets.items():
         if "layer" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["layer"], str) or not ds["layer"]):
             errs.append(f"dataset {name}: layer must be a non-empty string on a points_vector dataset")
+        if "facilities" in ds:
+            f = ds["facilities"]
+            keys = ("type_field", "operator_field", "status_field")
+            if ds.get("type") != "points_vector" or not isinstance(f, dict) or not all(f.get(k) for k in keys):
+                errs.append(f"dataset {name}: facilities needs type_field, operator_field and status_field "
+                            f"on a points_vector dataset")
     return errs
 
 

@@ -86,14 +86,21 @@ def load_csv():
 
 
 def load_2021():
-    g = gpd.read_file(PATH_2021, layer="AFR_Mineral_Facilities")
-    cls = g["FeatureTyp"].map(CLASS_2021).fillna("not_given")
+    """USGS 2021, one point per facility (same merge and source_id as layer_build.points, from the registry)."""
+    from locomotiv import layers as L
+    from locomotiv.layer_build import collapse_facilities
+    ds = L.load_registry()["datasets"]["mines_usgs2021"]
+    g = gpd.read_file(PATH_2021, layer=ds["layer"])[ds["keep_fields"] + ["geometry"]].to_crs(4326)
+    for col, vals in (ds.get("placeholders") or {}).items():
+        g[col] = g[col].where(~g[col].isin(vals), None)
+    g = collapse_facilities(g, ds)
+    cls = g[ds["classify"]["field"]].str.strip().map(CLASS_2021).fillna("not_given")
     return gpd.GeoDataFrame({
-        "source": "usgs2021", "source_id": g["FeatureUID"], "name": g["FeatureNam"],
-        "source_country": g["Country"], "commodity": g["DsgAttr02"], "class": cls,
+        "source": "usgs2021", "source_id": g["source_id"], "name": g[ds["name_field"]],
+        "source_country": g["Country"], "commodity": g[ds["commodity_field"]], "class": cls,
         "status": g["LocOpStat"], "operator": g["OperateNam"], "reference_year": g["DsgAttr06"],
         "licence_group": "usgs2021_stated_public_domain",
-    }, geometry=gpd.points_from_xy(g["Longitude"], g["Latitude"]), crs="EPSG:4326")
+    }, geometry=g.geometry, crs="EPSG:4326")
 
 
 def load_mrds():

@@ -15,8 +15,8 @@
     },
     {
       "file": "adm2_layers.csv",
-      "bytes": 77389,
-      "sha256": "ccd673b264c59b9eee2f7e9f75dd6922a9201318ec9de3a5aec20887abeec37f",
+      "bytes": 77388,
+      "sha256": "a072d41f4dfcfd701d7738911e9986e0946301841027d7099ad5ded6669d3df7",
       "layer_ids": [
         "population",
         "population_density",
@@ -87,8 +87,8 @@
     },
     {
       "file": "overlay_mines_usgs2021.geojson",
-      "bytes": 162407,
-      "sha256": "c70c5e9fe7f61a74c553632d6dbeafbdec84d22ba247b55bc76460618730fdf1",
+      "bytes": 128539,
+      "sha256": "ee522f039f601e9248e81a11b54c71e2a443005700bff39320013c472982b3ee",
       "layer_ids": [
         "mines_usgs2021"
       ]

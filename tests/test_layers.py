@@ -79,6 +79,37 @@ def test_layer_key_validated_on_points_vector_only():
     assert any("layer" in e for e in L.validate(bad))              # only points_vector may set it
 
 
+def test_facilities_key_validated():
+    import copy
+    bad = copy.deepcopy(REG)
+    del bad["datasets"]["mines_usgs2021"]["facilities"]["status_field"]
+    assert any("facilities" in e for e in L.validate(bad))
+
+
+def test_facility_merge_gives_unique_stable_ids():
+    import geopandas as gpd
+    from locomotiv.layer_build import collapse_facilities
+    ds = {"id_field": "FeatureUID", "name_field": "FeatureNam", "commodity_field": "DsgAttr02",
+          "facilities": {"type_field": "FeatureTyp", "operator_field": "OperateNam", "status_field": "LocOpStat"}}
+    rows = [  # (uid, name, type, commodity, operator, status, lat, lon)
+        ("U1", "Mine A", "Mines and Quarries", "Copper", "Op X", "Active", -12.0, 27.0),
+        ("U1", "Mine A", "Mines and Quarries", "Cobalt", "Op X", "Active", -12.0, 27.0),   # same facility, 2nd commodity
+        ("U1", "Mine A", "Mines and Quarries", "Copper", "Op X", "Active", -12.0, 27.0),   # exact duplicate
+        ("U1", "Mine A", "Mines and Quarries", "Copper", "Op X", "Active", -11.0, 26.0),   # same name, other site
+        ("U1", "Mine A", "Mineral Processing Plants", "Copper", "Op X", "Active", -12.0, 27.0),  # same site, other type
+        ("U2", "Plant B", "Mineral Processing Plants", "Zinc", None, "Active", -12.5, 27.5),
+    ]
+    df = pd.DataFrame(rows, columns=["FeatureUID", "FeatureNam", "FeatureTyp", "DsgAttr02",
+                                     "OperateNam", "LocOpStat", "lat", "lon"])
+    g = gpd.GeoDataFrame(df.drop(columns=["lat", "lon"]),
+                         geometry=gpd.points_from_xy(df["lon"], df["lat"]), crs=4326)
+    out = collapse_facilities(g, ds, log=lambda *_: None)
+    assert len(out) == 4                                           # 6 rows: 1 exact duplicate, 1 merge
+    assert out["source_id"].is_unique                              # same site, two types: two ids    assert set(out["DsgAttr02"]) == {"Copper, Cobalt", "Copper", "Zinc"}
+    shuffled = collapse_facilities(g.sample(frac=1, random_state=1).reset_index(drop=True), ds, log=lambda *_: None)
+    assert sorted(shuffled["source_id"]) == sorted(out["source_id"])
+
+
 def test_registry_inputs_exist():
     for name, ds in REG["datasets"].items():
         paths = list((ds.get("paths") or {}).values()) + ([ds["path"]] if "path" in ds else [])

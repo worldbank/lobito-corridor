@@ -7,7 +7,7 @@ CRSs: areas and lengths in cfg.CRS_AREA (Lambert azimuthal equal-area; road leng
 total error <= 0.015 %), distances in cfg.CRS_DISTANCE (azimuthal equidistant centred on the corridor).
 """
 from __future__ import annotations
-import json, re, time, unicodedata
+import hashlib, json, re, time, unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,6 +80,76 @@ def _classify(g: pd.DataFrame, rule: dict) -> pd.Series:
     return out
 
 
+FACILITY_KEY_DP = 6                          # decimal places of lat/lon in a facility key (about 0.1 m)
+
+
+def _join_distinct(values: pd.Series) -> str | None:
+    """Distinct non-empty values in source order, joined with ', ' (None when there are none)."""
+    vals = [str(v).strip() for v in values if pd.notna(v) and str(v).strip()]
+    return ", ".join(dict.fromkeys(vals)) or None
+
+
+def _facility_source_id(fid: str, name: str, lat: float, lon: float, ftype: str) -> str:
+    digest = hashlib.sha1(f"{name}|{lat:.6f}|{lon:.6f}|{ftype}".encode("utf-8")).hexdigest()[:8]
+    return f"{fid}-{digest}"
+
+
+def collapse_facilities(g: gpd.GeoDataFrame, ds: dict, log=print,
+                        countries: gpd.GeoDataFrame | None = None) -> gpd.GeoDataFrame:
+    """One point per facility, for a release that lists a facility once per commodity (`facilities:` in layers.yaml).
+
+    1. Exact duplicate rows (every attribute and the geometry identical) are dropped.
+    2. Rows with the same id, name, type and lat/lon (6 dp) become one point: commodity = the distinct commodities
+       in source order joined with ", "; other fields keep their first non-empty value. Facilities whose operator
+       or status differ between rows are logged.
+    3. source_id = id + "-" + sha1(name|lat|lon|type)[:8]; raises if the ids are not unique.
+    Returns the input columns plus source_id. The ids do not depend on row order.
+    """
+    f = ds["facilities"]
+    id_f, name_f, comm_f = ds["id_field"], ds["name_field"], ds["commodity_field"]
+    type_f, op_f, st_f = f["type_field"], f["operator_field"], f["status_field"]
+    cols = [c for c in g.columns if c != "geometry"]
+
+    def where(rows: gpd.GeoDataFrame) -> str:
+        if countries is None or rows.empty:
+            return ""
+        j = gpd.sjoin(rows[["geometry"]], countries, predicate="within", how="inner")
+        return f" ({len(j)} inside the three countries: {j.iso3.value_counts().sort_index().to_dict()})"
+
+    raw = g
+    attrs = raw[cols].astype(object).where(raw[cols].notna(), "").astype(str)
+    sig = pd.Series(["|".join(t) for t in attrs.itertuples(index=False, name=None)], index=raw.index)
+    sig = sig + "|" + raw.geometry.to_wkt()
+    dup = sig.duplicated(keep="first").to_numpy()
+    log(f"  facilities: {int(dup.sum())} exact duplicate rows dropped, globally{where(raw[dup])}")
+    g = raw[~dup].assign(lat=lambda d: d.geometry.y.round(FACILITY_KEY_DP),
+                         lon=lambda d: d.geometry.x.round(FACILITY_KEY_DP))
+
+    key = [id_f, name_f, "lat", "lon", type_f]
+    grp = g.drop(columns="geometry").groupby(key, sort=False, dropna=False)
+    sizes = grp.size()
+    conflicts = grp[[op_f, st_f]].nunique(dropna=True).gt(1).any(axis=1)
+    log(f"  facilities: {int((sizes > 1).sum())} listed once per commodity ({int((sizes - 1).sum())} rows merged); "
+        f"{int(conflicts.sum())} with differing operator or status")
+    for k in conflicts[conflicts].index:
+        log(f"    differing operator/status: {k[0]} {k[1]} ({k[4]})")
+
+    out = grp.first()                                         # first non-empty value per field
+    out[comm_f] = grp[comm_f].agg(_join_distinct)
+    out = out.reset_index()
+    out["source_id"] = [_facility_source_id(i, n, la, lo, t) for i, n, la, lo, t in
+                        zip(out[id_f].astype(str), out[name_f].astype(str), out["lat"], out["lon"],
+                            out[type_f].astype(str))]
+    clash = out["source_id"].duplicated(keep=False)
+    if clash.any():
+        raise ValueError(f"source_id not unique for {int(clash.sum())} facilities: "
+                         f"{out.loc[clash, [id_f, name_f, 'lat', 'lon', type_f]].values.tolist()}")
+    geometry = gpd.points_from_xy(out["lon"], out["lat"], crs=g.crs)
+    out = gpd.GeoDataFrame(out[cols + ["source_id"]], geometry=geometry, crs=g.crs)
+    log(f"  facilities: {len(raw)} rows -> {len(out)} points")
+    return out
+
+
 def points(ctx: Ctx, name: str) -> gpd.GeoDataFrame:
     """Point dataset clipped to the three countries (point in district), with source/source_id/name/commodity."""
     if name in ctx.cache:
@@ -97,7 +167,10 @@ def points(ctx: Ctx, name: str) -> gpd.GeoDataFrame:
         for col, vals in (ds.get("placeholders") or {}).items():
             g[col] = g[col].where(~g[col].isin(vals), None)          # placeholders -> missing
         g.insert(0, "source", name)
-        g.insert(1, "source_id", g[ds["id_field"]].astype(str))
+        if ds.get("facilities"):                                    # one point per facility; adds source_id
+            g = collapse_facilities(g, ds, log=ctx.log, countries=ctx.base[["iso3", "geometry"]])
+        else:
+            g.insert(1, "source_id", g[ds["id_field"]].astype(str))
         g.insert(2, "name", g[ds["name_field"]].astype(str))
         g.insert(3, "commodity", g[ds["commodity_field"]].astype(str))   # text (USGS) or code (CSV): never relabelled
         g.insert(4, "licence", ds["licence"])

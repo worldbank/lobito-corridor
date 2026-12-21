@@ -20,3 +20,10 @@ Recorded 2026-12-14. Each needs a decision, a data source or someone outside the
 ## Layers
 - [ ] **Traffic layer.** OpenStreetMap has no traffic volumes; source not yet identified.
 - [ ] **GHS-SMOD urban layers** (degree of urbanisation). Tiles are in data/geospatial/GHS-SMOD/, not used yet.
+
+## Mines: data-quality review (parked)
+- [ ] **Placeholder locations counted as mines.** E.g. COD075 "Plants in former Katanga Province", "Mine at Malanje" (AGO046), "Facility at Lunda Norte". Exclude from district counts or flag as approximate?
+- [ ] **Merged facilities with differing operator/status** (45 facilities globally). The first non-empty value is kept; consider joining the distinct values.
+- [ ] **Angola coverage.** USGS 2021 has 8 mine-class records in Angola, all diamonds.
+- [ ] **Offshore points outside every district** (AGO013, COD031): excluded from the overlay and the counts.
+- [ ] **MRDS** is kept in scripts/consolidate_mines.py only (exploratory, not in the registry).
