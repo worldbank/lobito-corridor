@@ -345,6 +345,7 @@ metrics:
   gap_ratio:
     label: Funding gap ratio (funding share / population share)
     grain: district
+    requires_by: [adm2_code]
     params: &gap_params
       radius_km: 100
       rule: {default: polygon, choices: [polygon, centroid, area_share]}
@@ -398,6 +399,7 @@ metrics:
   funding_per_person_usd:
     label: Corridor funding per person, district (USD)
     grain: district
+    requires_by: [adm2_code]
     params: *region_params
     requires: [*region_dist_require, *layers_pop_require]
     checks: *region_checks
@@ -429,6 +431,7 @@ metrics:
   funding_shortfall_usd:
     label: Funding shortfall against population share, district (USD)
     grain: district
+    requires_by: [adm2_code]
     params: *gap_params                                           # min_pop_gap is unused here (shortfall counts every district)
     requires: [*region_dist_require, *layers_pop_require]
     checks: *region_checks

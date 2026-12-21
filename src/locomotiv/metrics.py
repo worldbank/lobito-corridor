@@ -249,6 +249,10 @@ class MetricEngine:
                 f"{DISTRICT_KEY}, not by {bad}: they total districts (population, roads, funding allocated to "
                 f"districts), and an activity dimension does not split districts. Use the activity filters instead, "
                 f"or an activity-level metric.")
+        for m in metrics:
+            need = set(self.metrics[m].get("requires_by", []))
+            if not need <= set(by):
+                raise ValueError(f"Metric '{m}' must be grouped by {sorted(need)}")
         select, group, where, params, select_params = [], [], [], [], []
         for d in by:
             col = f'd.{DISTRICT_KEY}' if d == DISTRICT_KEY else f'd.{places[d]["column"]}'

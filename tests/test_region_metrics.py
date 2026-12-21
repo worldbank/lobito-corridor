@@ -342,3 +342,9 @@ def test_registry_gap_metrics_by_district_equal_funding_gap(q, data, radius, sco
                          ("funding_shortfall_usd", "shortfall_usd")]:
         assert got[col].astype(float).values == pytest.approx(ref[ref_col].astype(float).values,
                                                               rel=1e-9, abs=1e-9, nan_ok=True), col
+
+
+@pytest.mark.parametrize("metric", ["gap_ratio", "funding_per_person_usd", "funding_shortfall_usd"])
+def test_gap_metrics_require_grouping_by_district(q, metric):
+    with pytest.raises(ValueError, match="must be grouped by"):
+        q.query([metric], by=[], metric_params={"radius_km": 100})
