@@ -13,6 +13,9 @@
 #                    nearest_point_distance | nearest_class_distance | vector_overlay
 #   units, format    format: integer | decimal1 | decimal2 | usd | percent
 #   scale            linear | log   (colour scale on the map)
+#   palette          optional, district_variable only (default Blues): ColorBrewer sequential scheme for the map fill
+#                    and legend. One of Blues | OrRd | YlOrBr | Greys | Purples | YlGn. Fixed hex stops in
+#                    app/streamlit_app.py (PALETTES); the gap ratio always uses RdBu.
 #   publishable      false -> written to data/staging/ only, shown only with LOCOMOTIV_SHOW_DRAFT=1, with a draft badge
 #   style            overlays only: line_color / line_width_px or point_color / point_radius_px
 #   layer            optional, datasets of type points_vector only: the layer name inside a multi-layer
@@ -100,6 +103,7 @@ layers:
   - id: population
     label: Population (2025)
     kind: district_variable
+    palette: OrRd
     tooltip: true
     builder: raster_zonal_sum
     inputs: {dataset: worldpop_2025, per_country: true}
@@ -122,6 +126,7 @@ layers:
   - id: population_density
     label: Population density (2025)
     kind: district_variable
+    palette: OrRd
     tooltip: true
     builder: ratio_of_two_variables
     inputs: {numerator: population, denominator: area_km2}
@@ -139,6 +144,7 @@ layers:
   - id: road_km_all
     label: Road length, all vehicle roads
     kind: district_variable
+    palette: Greys
     builder: vector_length_by_class
     inputs: {dataset: osm_roads, classes: *vehicle_roads}
     units: km
@@ -157,6 +163,7 @@ layers:
   - id: road_density_all
     label: Road density, all vehicle roads
     kind: district_variable
+    palette: Greys
     builder: ratio_of_two_variables
     inputs: {numerator: road_km_all, denominator: area_km2}
     units: km per km²
@@ -172,6 +179,7 @@ layers:
   - id: road_km_major
     label: Road length, major roads
     kind: district_variable
+    palette: Greys
     tooltip: true
     builder: vector_length_by_class
     inputs: {dataset: osm_roads, classes: *major_roads}
@@ -188,6 +196,7 @@ layers:
   - id: road_density_major
     label: Road density, major roads
     kind: district_variable
+    palette: Greys
     builder: ratio_of_two_variables
     inputs: {numerator: road_km_major, denominator: area_km2}
     units: km per km²
@@ -223,6 +232,7 @@ layers:
   - id: mines_count_usgs2021
     label: Mines and quarries (USGS, 2018)
     kind: district_variable
+    palette: YlOrBr
     builder: point_count
     inputs: {dataset: mines_usgs2021, classes: [mine]}
     units: mines
@@ -267,6 +277,7 @@ layers:
   - id: grid_km_transmission
     label: Transmission lines (km)
     kind: district_variable
+    palette: YlGn
     tooltip: true
     builder: vector_length_by_class
     inputs: {dataset: power_lines, classes: [power_line]}
@@ -285,6 +296,7 @@ layers:
   - id: grid_km_distribution
     label: Distribution lines (km)
     kind: district_variable
+    palette: YlGn
     builder: vector_length_by_class
     inputs: {dataset: power_lines, classes: [minor_line]}
     units: km
@@ -302,6 +314,7 @@ layers:
   - id: nearest_substation_km
     label: Distance to nearest substation (km)
     kind: district_variable
+    palette: YlGn
     tooltip: true
     builder: nearest_class_distance
     inputs: {dataset: power_substations, classes: [substation]}

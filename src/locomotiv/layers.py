@@ -23,6 +23,8 @@ BUILDERS = ("raster_zonal_sum", "ratio_of_two_variables", "vector_length_by_clas
 KINDS = ("district_variable", "overlay")
 SCALES = ("linear", "log")
 FORMATS = ("integer", "decimal1", "decimal2", "usd", "percent")
+PALETTES = ("Blues", "OrRd", "YlOrBr", "Greys", "Purples", "YlGn")   # ColorBrewer sequential; the app holds the hex stops
+DEFAULT_PALETTE = "Blues"
 REQUIRED = ("id", "label", "kind", "builder", "inputs", "units", "format", "scale", "description", "licence",
             "attribution", "vintage", "default_visible", "publishable")
 DISTRICT_PUBLIC = "adm2_layers.csv"          # in data/public/
@@ -77,6 +79,8 @@ def validate(reg: dict) -> list[str]:
             errs.append(f"{lid}: tooltip_fields must map raw field names to label strings")
         if tf is not None and l["kind"] != "overlay":
             errs.append(f"{lid}: tooltip_fields applies to overlay layers only")
+        if "palette" in l and (l["kind"] != "district_variable" or l["palette"] not in PALETTES):
+            errs.append(f"{lid}: palette must be one of {PALETTES} on a district_variable layer")
     for name, ds in datasets.items():
         if ds.get("type") == "vector_single":
             if not isinstance(ds.get("path"), str) or "paths" in ds:

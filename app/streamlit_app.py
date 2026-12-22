@@ -298,9 +298,36 @@ def page_activities():
     definitions(["activity_start_date", "activity_end_date", TOTAL])
 
 
+# ColorBrewer 5-class schemes, low -> high (hard-coded; the registry's `palette` key picks one). Presentation only.
+PALETTES = {
+    "Blues": ["#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c"],
+    "OrRd": ["#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"],
+    "YlOrBr": ["#ffffd4", "#fed98e", "#fe9929", "#d95f0e", "#993404"],
+    "Greys": ["#f7f7f7", "#cccccc", "#969696", "#636363", "#252525"],
+    "Purples": ["#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"],
+    "YlGn": ["#ffffcc", "#c2e699", "#78c679", "#31a354", "#006837"],
+}
+RDBU = ["#ca0020", "#f4a582", "#f7f7f7", "#92c5de", "#0571b0"]    # diverging: red = under-funded, blue = above share
 LOG_FLOOR = 0.6                    # colour scale starts at vmax ** 0.6 (log scale); smaller values get the lightest blue
 NO_FUNDING = [235, 235, 235, 90]
-BLUE_LO, BLUE_HI = (222, 235, 247), (8, 48, 107)
+
+
+def _rgb_of(hex_colour: str) -> list[int]:
+    return [int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def ramp(t: float, stops: list[str]) -> list[int]:
+    """RGB at position t (0..1) along fixed hex stops, linear between neighbouring stops."""
+    pos = max(0.0, min(1.0, t)) * (len(stops) - 1)
+    i = min(int(pos), len(stops) - 2)
+    a, b, f = _rgb_of(stops[i]), _rgb_of(stops[i + 1]), pos - i
+    return [round(a[k] + (b[k] - a[k]) * f) for k in range(3)]
+
+
+def css_gradient(stops: list[str]) -> str:
+    """CSS colour stops for a legend bar, evenly spaced."""
+    n = len(stops) - 1
+    return ", ".join(f"rgb({','.join(map(str, _rgb_of(h)))}) {100 * i / n:.0f}%" for i, h in enumerate(stops))
 
 
 def _t(value: float, vmax: float) -> float:
@@ -309,15 +336,11 @@ def _t(value: float, vmax: float) -> float:
     return max(0.0, min(1.0, (t - LOG_FLOOR) / (1 - LOG_FLOOR)))
 
 
-def _rgb(t: float) -> list[int]:
-    return [int(BLUE_LO[i] + (BLUE_HI[i] - BLUE_LO[i]) * t) for i in range(3)]
-
-
 def _fill(value: float, vmax: float) -> list[int]:
     """Sequential colour on a log scale (presentation only)."""
     if not value or value <= 0:
         return NO_FUNDING
-    return _rgb(_t(value, vmax)) + [190]
+    return ramp(_t(value, vmax), PALETTES["Blues"]) + [190]
 
 
 def legend(vmax: float) -> None:
@@ -325,7 +348,7 @@ def legend(vmax: float) -> None:
     if vmax <= 1:
         return
     ticks = [vmax ** (LOG_FLOOR + (1 - LOG_FLOOR) * f) for f in (0, 1 / 3, 2 / 3, 1)]
-    stops = ", ".join(f"rgb{tuple(_rgb(f))} {100 * f:.0f}%" for f in (0, 0.5, 1))
+    stops = css_gradient(PALETTES["Blues"])
     labels = "".join(f'<span>{"≤ " if i == 0 else ""}{fmt_usd(v)}</span>' for i, v in enumerate(ticks))
     grey = "rgb(235,235,235)"
     st.markdown(
@@ -348,7 +371,7 @@ STYLE = {   # draw order = list order: fill + thin borders, buffer outline, sele
                   "line_width_min_pixels": 0.5, "line_width_max_pixels": 1},
     "buffer":    {"get_line_color": [230, 120, 0, 255], "get_line_width": 2,
                   "line_width_min_pixels": 1.5, "line_width_max_pixels": 3},
-    "selected":  {"get_line_color": [229, 115, 115, 170], "get_line_width": 1.5,     # light red, semi-transparent
+    "selected":  {"get_line_color": [60, 60, 60, 200], "get_line_width": 1.5,       # dark grey, visible on red fills
                   "line_width_min_pixels": 1, "line_width_max_pixels": 2},
     "rail":      {"get_line_color": "properties.color", "get_line_width": 3,
                   "line_width_min_pixels": 2, "line_width_max_pixels": 4},
@@ -401,10 +424,11 @@ def overlay_layer(layer: dict) -> pdk.Layer:
 
 
 class VarScale:
-    """Colour scale for a registry district variable: linear or log (from the registry), blue ramp, grey = no data/0."""
-    def __init__(self, series: pd.Series, scale: str):
+    """Colour scale for a registry district variable: linear or log, on the layer's palette; grey = no data/0."""
+    def __init__(self, series: pd.Series, scale: str, palette: str = L.DEFAULT_PALETTE):
         v = pd.to_numeric(series, errors="coerce")
         self.scale = scale
+        self.stops = PALETTES[palette]
         pos = v[v > 0] if scale == "log" else v.dropna()
         self.lo, self.hi = (float(pos.min()), float(pos.max())) if len(pos) else (0.0, 1.0)
 
@@ -419,7 +443,7 @@ class VarScale:
 
     def colour(self, x) -> list[int]:
         t = self.t(x)
-        return NO_FUNDING if t is None else _rgb(max(0.0, min(1.0, t))) + [190]
+        return NO_FUNDING if t is None else ramp(t, self.stops) + [190]
 
     def value_at(self, t: float) -> float:
         if self.scale == "log":
@@ -429,7 +453,7 @@ class VarScale:
 
 def var_legend(layer: dict, scale: VarScale) -> None:
     """Legend for a registry variable: units, scale type, vintage and credit from the registry."""
-    stops = ", ".join(f"rgb{tuple(_rgb(f))} {100 * f:.0f}%" for f in (0, 0.5, 1))
+    stops = css_gradient(scale.stops)
     labels = "".join(f"<span>{fmt_value(scale.value_at(f), layer['format'])}</span>" for f in (0, 1 / 3, 2 / 3, 1))
     zero = "zero or no data" if scale.scale == "log" else "no data"
     draft = "" if layer["publishable"] else f'<div style="color:#b00020"><b>{L.DRAFT_BADGE}</b></div>'
@@ -451,22 +475,21 @@ GAP_OUTSIDE = [255, 255, 255, 60]           # outside the selected region
 
 
 def gap_colour(ratio: float) -> list[int]:
-    """Diverging scale on log2(ratio), centred on 1 and clipped at 0.25 and 4: orange = under-funded, blue = over."""
+    """ColorBrewer RdBu on log2(ratio), centred on 1 and clipped at 0.25 and 4: red = under-funded, blue = above share."""
     x = max(-2.0, min(2.0, math.log2(ratio)))
-    end, f = ((200, 80, 0), -x / 2) if x < 0 else ((8, 48, 107), x / 2)
-    return [round(255 + (e - 255) * f) for e in end] + [190]
+    return ramp((x + 2) / 4, RDBU) + [190]
 
 
 def gap_legend(scope: str) -> None:
     """Legend for the funding gap ratio: definition, comparison scope and the caveat."""
-    stops = "rgb(200,80,0) 0%, rgb(255,255,255) 50%, rgb(8,48,107) 100%"
+    stops = css_gradient(RDBU)
     labels = "".join(f"<span>{t}</span>" for t in ("0.25", "0.5", "1", "2", "4"))
     swatch = ('<span style="display:inline-block;width:12px;height:12px;background:rgb({c});border:1px solid #ccc;'
               'vertical-align:middle"></span> {t}')
     st.markdown(
         f'<div style="font-size:0.8rem;max-width:560px">'
         f'<b>Funding gap ratio</b> = district share of corridor funding ÷ district share of population, compared within '
-        f'{GAP_SCOPES[scope]}. 1 = in line with population; orange = under-funded; blue = over-funded.'
+        f'{GAP_SCOPES[scope]}. 1 = in line with population; red = under-funded; blue = above its population share.'
         f'<div style="height:12px;background:linear-gradient(to right, {stops});border:1px solid #ccc"></div>'
         f'<div style="display:flex;justify-content:space-between">{labels}</div>'
         f'<div>{swatch.format(c="235,235,235", t="no allocated funding")} &nbsp; '
@@ -566,8 +589,8 @@ def page_map():
                  else "funding gap ratio (indicative; compared within " + GAP_SCOPES[gap_scope] + ")" if gap_on
                  else f"{var['label']}{tag(var)} (all districts, independent of the radius)")
     rule_line.markdown(f"**Active rule:** districts with {RULES[rule].replace('R km', f'{radius} km')} of the "
-                       f"{NETWORKS[network][0].lower() + NETWORKS[network][1:]}. Red outline = selected districts; "
-                       f"blue fill = {fill_text}.")
+                       f"{NETWORKS[network][0].lower() + NETWORKS[network][1:]}. Dark grey outline = selected districts; "
+                       f"fill = {fill_text}.")
     if (var is not None and not var["publishable"]) or any(not l["publishable"] for l in shown_ovls):
         st.error(f"**{L.DRAFT_BADGE}**")
 
@@ -584,7 +607,7 @@ def page_map():
 
     if var is not None:
         series = values[var["id"]]
-        scale = VarScale(series, var["scale"])
+        scale = VarScale(series, var["scale"], var.get("palette", L.DEFAULT_PALETTE))
     feats, selected, gap_rows = [], [], []
     # Registry variables shown in every district tooltip, plus the coloured one (once, in bold)
     tip_vars = [l for l in dvars if l.get("tooltip") or l["id"] == colour_by]
@@ -657,7 +680,7 @@ def page_map():
             "Shortfall (USD)": st.column_config.NumberColumn(format="$%.0f")})
     for l in shown_ovls:
         st.caption(f"Overlay: **{l['label']}**{tag(l)} - {L.credit_line(l)}.")
-    st.caption("Red outline: districts in the selected region. Orange outline: the matching railway buffer. Black line: existing corridor railway; orange line: proposed "
+    st.caption("Dark grey outline: districts in the selected region. Orange outline: the matching railway buffer. Black line: existing corridor railway; orange line: proposed "
                "Zambia link (hidden when 'existing only' is selected). Railway (c) OpenStreetMap contributors, ODbL; "
                "districts: World Bank Global Administrative Divisions (simplified).")
     definitions(["corridor_funding_within_radius_usd", "activities_within_radius", "allocated_funding_usd"]

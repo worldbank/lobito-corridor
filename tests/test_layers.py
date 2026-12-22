@@ -66,6 +66,34 @@ def test_tooltip_fields_validated():
     assert any("district_variable" in e for e in L.validate(bad))
 
 
+def test_palette_validated():
+    import copy
+    bad = copy.deepcopy(REG)
+    next(l for l in bad["layers"] if l["id"] == "population")["palette"] = "Rainbow"
+    assert any("palette" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    next(l for l in bad["layers"] if l["id"] == "mines_usgs2021")["palette"] = "Blues"   # overlays have no palette
+    assert any("palette" in e for e in L.validate(bad))
+
+
+def test_app_palettes_match_registry():
+    import ast
+    tree = ast.parse(Path(APP).read_text())
+    table = next(n.value for n in tree.body
+                 if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "PALETTES" for t in n.targets))
+    assert set(ast.literal_eval(table)) == set(L.PALETTES)
+
+
+def test_population_legend_uses_orrd(monkeypatch):
+    at = _map(monkeypatch, draft=False)
+    at.sidebar.radio(key="l_colour").set_value("population")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    html = " ".join(m.value for m in at.markdown)
+    assert "rgb(254,240,217)" in html and "rgb(179,0,0)" in html   # OrRd light and dark ends
+    assert "rgb(247,251,255)" not in html                           # Blues light end not used for population
+
+
 def test_layer_key_validated_on_points_vector_only():
     import copy
     ok = copy.deepcopy(REG)
