@@ -24,6 +24,10 @@
 #                    hover tooltip, not only when it is the coloured variable.
 #   tooltip_fields   optional, overlays only: mapping raw field -> friendly label for the point tooltip.
 #                    Only fields with a value are shown; without it every field is shown.
+#   keep_outside     optional, points_vector datasets only (default false): keep points that fall outside the three
+#                    countries' districts (no adm2_code/iso3) so overlays show them. Counts and distances skip them.
+#   style.draw_above_rail  optional, overlays only (default false): draw above the railway line (default: below it).
+#   commodity_field  optional, points_vector datasets: omit it when the file has no commodity (commodity stays empty).
 #   facilities       optional, points_vector datasets only: the file lists a facility once per commodity.
 #                    type_field, operator_field, status_field. Exact duplicate rows are dropped; rows with the
 #                    same id, name, type and lat/lon (6 dp) become one point with the commodities joined by ", ";
@@ -79,6 +83,14 @@ datasets:                   # inputs; paths relative to the repo root
         brine: other
     licence: "Public domain (U.S. Government work); the usgs.gov data page marks it CC0 1.0 (https://www.usgs.gov/data/compilation-geospatial-data-gis-mineral-industries-and-related-infrastructure-africa)"
     licence_files: []
+  rail_stations:                # project team file; points outside the districts are kept in the overlay
+    type: points_vector
+    path: data/geospatial/lobito/LobitoCorridor_Stations.geojson
+    id_field: OBJECTID          # unique, assigned in the file
+    name_field: name            # 18 blank names; shown as "(no name)" in the tooltip
+    keep_fields: [OBJECTID, name, fclass, Status]
+    keep_outside: true          # no district / country for stations at the port etc.; counts and distances skip them
+    licence: "Open, as agreed with the project team (source to be confirmed)"
   power_lines:                  # Overture base/infrastructure, power = line (OSM-derived); one file, one layer
     type: vector_single
     path: data/geospatial/power/overture_2026-11-18.0/power_lines.gpkg
@@ -272,6 +284,44 @@ layers:
       class: Class
       LocOpStat: Status
       OperateNam: Operator
+  - id: nearest_station_km
+    label: Distance to nearest railway station (km)
+    kind: district_variable
+    palette: Purples
+    tooltip: true
+    builder: nearest_point_distance
+    inputs: {dataset: rail_stations}
+    units: km
+    format: integer
+    scale: linear
+    description: >-
+      Distance from the district to the nearest railway station of the Lobito Corridor (0 if one lies inside the
+      district). Stations outside the three countries' districts are not used.
+    licence: "Open, as agreed with the project team (source to be confirmed)"
+    attribution: "Lobito Corridor project team"
+    vintage: "file received 2026-12-13"
+    default_visible: false
+    publishable: true
+
+  - id: rail_stations
+    label: Railway stations (Lobito Corridor)
+    kind: overlay
+    builder: vector_overlay
+    inputs: {dataset: rail_stations}
+    units: "-"
+    format: integer
+    scale: linear
+    description: >-
+      Railway stations of the Lobito Corridor as supplied by the project team (existing and proposed; the file's
+      Status field). Stations outside the three countries' districts (e.g. at the port) are shown but not counted.
+    licence: "Open, as agreed with the project team (source to be confirmed)"
+    attribution: "Lobito Corridor project team"
+    vintage: "file received 2026-12-13"
+    default_visible: true
+    publishable: true
+    style: {point_color: [30, 30, 30, 230], point_radius_px: 5, draw_above_rail: true}
+    tooltip_fields:
+      Status: Status
 
   # ---------------------------------------------------------------- electricity grid (Overture, OSM-derived)
   - id: grid_km_transmission

@@ -15,7 +15,7 @@ from locomotiv import config as cfg  # noqa: E402
 from locomotiv.metrics import MetricEngine  # noqa: E402
 
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
-ORDER = ["districts", "buffer", "selected", "rail"]          # bottom to top (registry overlays, when ticked,
+ORDER = ["districts", "buffer", "selected", "rail", "overlay_rail_stations"]          # bottom to top (registry overlays, when ticked,
                                                              # go between "selected" and "rail": tests/test_layers.py)
 LITERAL_PROPS = {"lineWidthUnits", "pointRadiusUnits", "pointType", "id", "@@type"}           # must reach deck.gl as plain strings
 

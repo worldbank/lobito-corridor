@@ -81,7 +81,12 @@ def validate(reg: dict) -> list[str]:
             errs.append(f"{lid}: tooltip_fields applies to overlay layers only")
         if "palette" in l and (l["kind"] != "district_variable" or l["palette"] not in PALETTES):
             errs.append(f"{lid}: palette must be one of {PALETTES} on a district_variable layer")
+        if "draw_above_rail" in (l.get("style") or {}) and (l["kind"] != "overlay"
+                                                             or not isinstance(l["style"]["draw_above_rail"], bool)):
+            errs.append(f"{lid}: style.draw_above_rail must be true or false on an overlay")
     for name, ds in datasets.items():
+        if "keep_outside" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["keep_outside"], bool)):
+            errs.append(f"dataset {name}: keep_outside must be true or false on a points_vector dataset")
         if ds.get("type") == "vector_single":
             if not isinstance(ds.get("path"), str) or "paths" in ds:
                 errs.append(f"dataset {name}: vector_single needs one 'path' (and no 'paths')")

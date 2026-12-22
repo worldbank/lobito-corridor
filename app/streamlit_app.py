@@ -390,9 +390,10 @@ def fc(features: list) -> dict:
     return {"type": "FeatureCollection", "features": features}
 
 
-def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overlays: list = ()) -> list:
+def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overlays: list = (), top: list = ()) -> list:
     """The Map page's deck.gl layers, bottom to top. All GeoJsonLayer (Polygon/MultiPolygon/(Multi)LineString/
-    Point). Order: districts (fill + thin borders), buffer outline, selected outline, overlays, railway on top."""
+    Point). Order: districts (fill + thin borders), buffer outline, selected outline, overlays, railway,
+    then top overlays (style draw_above_rail, e.g. stations)."""
     return [
         pdk.Layer("GeoJsonLayer", districts, id="districts", pickable=True, filled=True, stroked=True,
                   get_fill_color="properties.fill", **LINE_STYLE, **STYLE["districts"]),
@@ -400,6 +401,7 @@ def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overla
         pdk.Layer("GeoJsonLayer", selected, id="selected", filled=False, stroked=True, **LINE_STYLE, **STYLE["selected"]),
         *overlays,
         pdk.Layer("GeoJsonLayer", rail, id="rail", filled=False, stroked=True, **LINE_STYLE, **STYLE["rail"]),
+        *top,
     ]
 
 
@@ -412,7 +414,8 @@ def overlay_layer(layer: dict) -> pdk.Layer:
         feats = []
         for f in gj["features"]:
             pr = f["properties"]
-            tip = [f"<b>{html.escape(str(pr.get('name')))}</b>{'  [DRAFT]' if not layer['publishable'] else ''}"]
+            name = str(pr.get("name") or "").strip() or "(no name)"
+            tip = [f"<b>{html.escape(name)}</b>{'  [DRAFT]' if not layer['publishable'] else ''}"]
             if labels:          # friendly labels, in registry order; only fields with a value
                 rows = [(lab, pr.get(raw)) for raw, lab in labels.items()]
             else:               # no tooltip_fields: every field, raw names (as before)
@@ -664,8 +667,10 @@ def page_map():
                              "Population": values["population"].get(code), "Funding (USD)": v,
                              "Funding per person (USD)": gap_value("funding_per_person_usd", code),
                              "Gap ratio": ratio, "Shortfall (USD)": gap_value("funding_shortfall_usd", code)})
-    overlay_layers = [overlay_layer(l) for l in shown_ovls]
-    layers = map_layers(fc(feats), fc(selected), buffer_feature(network, radius), rail_layer(network), overlay_layers)
+    above_rail = [l for l in shown_ovls if l.get("style", {}).get("draw_above_rail")]
+    overlay_layers = [overlay_layer(l) for l in shown_ovls if l not in above_rail]
+    layers = map_layers(fc(feats), fc(selected), buffer_feature(network, radius), rail_layer(network), overlay_layers,
+                        top=[overlay_layer(l) for l in above_rail])
     st.pydeck_chart(CompactDeck(layers=layers, map_provider="carto", map_style="light",
                              initial_view_state=pdk.ViewState(latitude=-11.5, longitude=22.5, zoom=4.3),
                              tooltip={"html": "{tip}", "style": {"fontSize": "12px"}}),

@@ -77,6 +77,31 @@ def test_palette_validated():
     assert any("palette" in e for e in L.validate(bad))
 
 
+def test_station_flags_validated():
+    import copy
+    assert L.validate(copy.deepcopy(REG)) == []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["rail_stations"]["keep_outside"] = "yes"                    # must be a boolean on points_vector
+    assert any("keep_outside" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    next(l for l in bad["layers"] if l["id"] == "rail_stations")["style"]["draw_above_rail"] = "yes"
+    assert any("draw_above_rail" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    next(l for l in bad["layers"] if l["id"] == "population")["style"] = {"draw_above_rail": True}   # overlays only
+    assert any("draw_above_rail" in e for e in L.validate(bad))
+
+
+def test_station_overlay_ids_unique_and_kept_outside_districts():
+    gj = json.loads((cfg.PUBLIC_DIR / "overlay_rail_stations.geojson").read_text(encoding="utf-8"))
+    props = [f["properties"] for f in gj["features"]]
+    ids = [p["source_id"] for p in props]
+    assert len(ids) == len(set(ids))
+    assert any(p.get("adm2_code") is None for p in props)          # keep_outside: points outside every district stay
+    inside = next(p for p in props if p.get("adm2_code"))
+    dist = pd.read_csv(cfg.PUBLIC_DIR / "adm2_layers.csv", dtype={"adm2_code": str})
+    assert float(dist.loc[dist.adm2_code == inside["adm2_code"], "nearest_station_km"].iloc[0]) == 0
+
+
 def test_app_palettes_match_registry():
     import ast
     tree = ast.parse(Path(APP).read_text())
@@ -265,8 +290,12 @@ def test_app_loads_every_layer(monkeypatch, draft):
         assert not at.exception, (v, [e.message for e in at.exception])
         spec = json.loads(at.get("deck_gl_json_chart")[0].proto.json)
         ids = [l["id"] for l in spec["layers"]]
-        assert ids[-1] == "rail" and ids[:3] == ["districts", "buffer", "selected"]
-        assert [i for i in ids if i.startswith("overlay_")] == [f"overlay_{l['id']}" for l in L.visible_layers(REG, "overlay", draft)]
+        visible = L.visible_layers(REG, "overlay", draft)
+        above = [l["id"] for l in visible if l.get("style", {}).get("draw_above_rail")]
+        below = [l["id"] for l in visible if l["id"] not in above]
+        assert ids[:3] == ["districts", "buffer", "selected"]
+        assert [i for i in ids if i.startswith("overlay_")] == [f"overlay_{i}" for i in below + above]
+        assert ids[ids.index("rail") + 1:] == [f"overlay_{i}" for i in above]
         legend = " ".join(m.value for m in at.markdown)
         if v == "gap_ratio":
             assert "Funding gap ratio" in legend and "indicative: equal split of funding over districts" in legend

@@ -173,16 +173,21 @@ def points(ctx: Ctx, name: str) -> gpd.GeoDataFrame:
             g = collapse_facilities(g, ds, log=ctx.log, countries=ctx.base[["iso3", "geometry"]])
         else:
             g.insert(1, "source_id", g[ds["id_field"]].astype(str))
-        g.insert(2, "name", g[ds["name_field"]].astype(str))
-        g.insert(3, "commodity", g[ds["commodity_field"]].astype(str))   # text (USGS) or code (CSV): never relabelled
+        names = g[ds["name_field"]].astype(str)
+        if "name" in g.columns:                                     # name_field is already called "name" (stations)
+            g = g.drop(columns="name")
+        g.insert(2, "name", names)
+        g.insert(3, "commodity", g[ds["commodity_field"]].astype(str) if ds.get("commodity_field") else None)   # text (USGS) or code (CSV): never relabelled
         g.insert(4, "licence", ds["licence"])
         g.insert(5, "class", _classify(g, ds.get("classify") or {}))
         n = len(g)
-        j = gpd.sjoin(g, ctx.base[["adm2_code", "iso3", "geometry"]], predicate="within", how="inner")
+        how = "left" if ds.get("keep_outside") else "inner"      # keep_outside: points outside the districts stay
+        j = gpd.sjoin(g, ctx.base[["adm2_code", "iso3", "geometry"]], predicate="within", how=how)
         out = j.drop(columns="index_right").reset_index(drop=True)
-        ctx.log(f"  {name}: {n} records, {len(out)} inside the three countries "
-                f"({out.iso3.value_counts().sort_index().to_dict()})")
-        out["count_in_merged"] = True
+        inside = out[out.iso3.notna()]
+        ctx.log(f"  {name}: {n} records, {len(inside)} inside the three countries "
+                f"({inside.iso3.value_counts().sort_index().to_dict()}), {len(out) - len(inside)} outside")
+        out["count_in_merged"] = out.iso3.notna()
         out["count_class"] = out["class"]
     ctx.cache[name] = out
     return out

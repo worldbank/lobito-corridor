@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 2898,
-      "sha256": "4bcde145d22d6adcaa41839b01898f36cb464399a74766118242652ae35c6af6",
+      "bytes": 3222,
+      "sha256": "3d5cb51752dd5f2ee7695189d9f222ca28459d4971ac784047fea4dc71b7d24c",
       "layer_ids": []
     },
     {
@@ -15,8 +15,8 @@
     },
     {
       "file": "adm2_layers.csv",
-      "bytes": 92749,
-      "sha256": "12bf48e4e0c5db4eede80f9676765c7b7ff01b8585b85f994ebd8ef6db12a841",
+      "bytes": 103709,
+      "sha256": "90052221756abc7e2973893c75f07bbc9f8381dc6472bebe6e45749ae2636d21",
       "layer_ids": [
         "population",
         "population_density",
@@ -25,6 +25,7 @@
         "road_km_major",
         "road_density_major",
         "mines_count_usgs2021",
+        "nearest_station_km",
         "grid_km_transmission",
         "nearest_substation_km"
       ]
@@ -101,6 +102,14 @@
       "sha256": "ee522f039f601e9248e81a11b54c71e2a443005700bff39320013c472982b3ee",
       "layer_ids": [
         "mines_usgs2021"
+      ]
+    },
+    {
+      "file": "overlay_rail_stations.geojson",
+      "bytes": 99437,
+      "sha256": "f63d076c45f4530183fb8152d56cfa00fe9616ab013fa4268bac677f9a58a047",
+      "layer_ids": [
+        "rail_stations"
       ]
     },
     {

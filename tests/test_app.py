@@ -94,10 +94,23 @@ def test_mine_points_have_friendly_tooltip_and_sit_above_districts():
     at.run()
     ids = [l["id"] for l in _deck_layers(at)]
     assert ids.index("districts") < ids.index("overlay_mines_usgs2021") < ids.index("rail")
-    mines = next(l for l in _deck_layers(at) if l["id"] == "overlay_mines_usgs2021")
-    tip = mines["data"]["features"][0]["properties"]["tip"]
+    tip = next(l for l in _deck_layers(at) if l["id"] == "overlay_mines_usgs2021")["data"]["features"][0]["properties"]["tip"]
     assert tip.startswith("<b>") and "FeatureUID" not in tip and "LocOpStat" not in tip
     assert "Class:" in tip or "Commodity:" in tip
+
+
+def test_station_overlay_draws_above_rail_with_name_tooltip():
+    at = run("Map")
+    layers = _deck_layers(at)
+    ids = [l["id"] for l in layers]
+    assert ids.index("rail") < ids.index("overlay_rail_stations")
+    feats = next(l for l in layers if l["id"] == "overlay_rail_stations")["data"]["features"]
+    tips = [f["properties"]["tip"] for f in feats]
+    name = next(f["properties"]["name"] for f in json.loads(
+        (cfg.PUBLIC_DIR / "overlay_rail_stations.geojson").read_text(encoding="utf-8"))["features"]
+        if (f["properties"].get("name") or "").strip())
+    assert any(t.startswith(f"<b>{name}</b>") for t in tips)
+    assert any(t.startswith("<b>(no name)</b>") for t in tips)      # blank names get a fallback label
 
 
 @pytest.mark.parametrize("filters", [
