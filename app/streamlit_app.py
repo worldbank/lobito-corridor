@@ -16,11 +16,19 @@ import html
 import json
 import math
 from datetime import date
+from pathlib import Path
+import sys
 
 import pandas as pd
 import plotly.express as px
 import pydeck as pdk
 import streamlit as st
+
+# Community Cloud does not install the project (no `uv sync`), so add src/ to the import path if needed.
+try:
+    import locomotiv  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from locomotiv import config as cfg, layers as L
 from locomotiv.formatting import fmt_int, fmt_usd, fmt_value
@@ -298,9 +306,36 @@ def page_activities():
     definitions(["activity_start_date", "activity_end_date", TOTAL])
 
 
+# ColorBrewer 5-class schemes, low -> high (hard-coded; the registry's `palette` key picks one). Presentation only.
+PALETTES = {
+    "Blues": ["#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c"],
+    "OrRd": ["#fef0d9", "#fdcc8a", "#fc8d59", "#e34a33", "#b30000"],
+    "YlOrBr": ["#ffffd4", "#fed98e", "#fe9929", "#d95f0e", "#993404"],
+    "Greys": ["#f7f7f7", "#cccccc", "#969696", "#636363", "#252525"],
+    "Purples": ["#f2f0f7", "#cbc9e2", "#9e9ac8", "#756bb1", "#54278f"],
+    "YlGn": ["#ffffcc", "#c2e699", "#78c679", "#31a354", "#006837"],
+}
+RDBU = ["#ca0020", "#f4a582", "#f7f7f7", "#92c5de", "#0571b0"]    # diverging: red = under-funded, blue = above share
 LOG_FLOOR = 0.6                    # colour scale starts at vmax ** 0.6 (log scale); smaller values get the lightest blue
 NO_FUNDING = [235, 235, 235, 90]
-BLUE_LO, BLUE_HI = (222, 235, 247), (8, 48, 107)
+
+
+def _rgb_of(hex_colour: str) -> list[int]:
+    return [int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def ramp(t: float, stops: list[str]) -> list[int]:
+    """RGB at position t (0..1) along fixed hex stops, linear between neighbouring stops."""
+    pos = max(0.0, min(1.0, t)) * (len(stops) - 1)
+    i = min(int(pos), len(stops) - 2)
+    a, b, f = _rgb_of(stops[i]), _rgb_of(stops[i + 1]), pos - i
+    return [round(a[k] + (b[k] - a[k]) * f) for k in range(3)]
+
+
+def css_gradient(stops: list[str]) -> str:
+    """CSS colour stops for a legend bar, evenly spaced."""
+    n = len(stops) - 1
+    return ", ".join(f"rgb({','.join(map(str, _rgb_of(h)))}) {100 * i / n:.0f}%" for i, h in enumerate(stops))
 
 
 def _t(value: float, vmax: float) -> float:
@@ -309,15 +344,11 @@ def _t(value: float, vmax: float) -> float:
     return max(0.0, min(1.0, (t - LOG_FLOOR) / (1 - LOG_FLOOR)))
 
 
-def _rgb(t: float) -> list[int]:
-    return [int(BLUE_LO[i] + (BLUE_HI[i] - BLUE_LO[i]) * t) for i in range(3)]
-
-
 def _fill(value: float, vmax: float) -> list[int]:
     """Sequential colour on a log scale (presentation only)."""
     if not value or value <= 0:
         return NO_FUNDING
-    return _rgb(_t(value, vmax)) + [190]
+    return ramp(_t(value, vmax), PALETTES["Blues"]) + [190]
 
 
 def legend(vmax: float) -> None:
@@ -325,7 +356,7 @@ def legend(vmax: float) -> None:
     if vmax <= 1:
         return
     ticks = [vmax ** (LOG_FLOOR + (1 - LOG_FLOOR) * f) for f in (0, 1 / 3, 2 / 3, 1)]
-    stops = ", ".join(f"rgb{tuple(_rgb(f))} {100 * f:.0f}%" for f in (0, 0.5, 1))
+    stops = css_gradient(PALETTES["Blues"])
     labels = "".join(f'<span>{"≤ " if i == 0 else ""}{fmt_usd(v)}</span>' for i, v in enumerate(ticks))
     grey = "rgb(235,235,235)"
     st.markdown(
@@ -348,7 +379,7 @@ STYLE = {   # draw order = list order: fill + thin borders, buffer outline, sele
                   "line_width_min_pixels": 0.5, "line_width_max_pixels": 1},
     "buffer":    {"get_line_color": [230, 120, 0, 255], "get_line_width": 2,
                   "line_width_min_pixels": 1.5, "line_width_max_pixels": 3},
-    "selected":  {"get_line_color": [229, 115, 115, 170], "get_line_width": 1.5,     # light red, semi-transparent
+    "selected":  {"get_line_color": [60, 60, 60, 200], "get_line_width": 1.5,       # dark grey, visible on red fills
                   "line_width_min_pixels": 1, "line_width_max_pixels": 2},
     "rail":      {"get_line_color": "properties.color", "get_line_width": 3,
                   "line_width_min_pixels": 2, "line_width_max_pixels": 4},
@@ -377,12 +408,17 @@ def overlay_layer(layer: dict) -> pdk.Layer:
     st_ = layer.get("style", {})
     gj = geojson(overlay_path(layer).name, overlay_path(layer).parent)
     if "point_radius_px" in st_:
+        labels = layer.get("tooltip_fields")
         feats = []
         for f in gj["features"]:
             pr = f["properties"]
             tip = [f"<b>{html.escape(str(pr.get('name')))}</b>{'  [DRAFT]' if not layer['publishable'] else ''}"]
-            tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in pr.items()
-                    if k not in ("name", "licence", "geometry") and v not in (None, "", "None", "nan")]
+            if labels:          # friendly labels, in registry order; only fields with a value
+                rows = [(lab, pr.get(raw)) for raw, lab in labels.items()]
+            else:               # no tooltip_fields: every field, raw names (as before)
+                rows = [(k, v) for k, v in pr.items() if k not in ("name", "licence", "geometry")]
+            tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in rows
+                    if pd.notna(v) and v not in ("", "None", "nan")]
             feats.append({**f, "properties": {"tip": "<br>".join(tip)}})
         return pdk.Layer("GeoJsonLayer", fc(feats), id=f"overlay_{layer['id']}", pickable=True, filled=True,
                          stroked=False, point_type=pdk.types.String("circle"), get_fill_color=st_["point_color"],
@@ -396,10 +432,11 @@ def overlay_layer(layer: dict) -> pdk.Layer:
 
 
 class VarScale:
-    """Colour scale for a registry district variable: linear or log (from the registry), blue ramp, grey = no data/0."""
-    def __init__(self, series: pd.Series, scale: str):
+    """Colour scale for a registry district variable: linear or log, on the layer's palette; grey = no data/0."""
+    def __init__(self, series: pd.Series, scale: str, palette: str = L.DEFAULT_PALETTE):
         v = pd.to_numeric(series, errors="coerce")
         self.scale = scale
+        self.stops = PALETTES[palette]
         pos = v[v > 0] if scale == "log" else v.dropna()
         self.lo, self.hi = (float(pos.min()), float(pos.max())) if len(pos) else (0.0, 1.0)
 
@@ -414,7 +451,7 @@ class VarScale:
 
     def colour(self, x) -> list[int]:
         t = self.t(x)
-        return NO_FUNDING if t is None else _rgb(max(0.0, min(1.0, t))) + [190]
+        return NO_FUNDING if t is None else ramp(t, self.stops) + [190]
 
     def value_at(self, t: float) -> float:
         if self.scale == "log":
@@ -424,7 +461,7 @@ class VarScale:
 
 def var_legend(layer: dict, scale: VarScale) -> None:
     """Legend for a registry variable: units, scale type, vintage and credit from the registry."""
-    stops = ", ".join(f"rgb{tuple(_rgb(f))} {100 * f:.0f}%" for f in (0, 0.5, 1))
+    stops = css_gradient(scale.stops)
     labels = "".join(f"<span>{fmt_value(scale.value_at(f), layer['format'])}</span>" for f in (0, 1 / 3, 2 / 3, 1))
     zero = "zero or no data" if scale.scale == "log" else "no data"
     draft = "" if layer["publishable"] else f'<div style="color:#b00020"><b>{L.DRAFT_BADGE}</b></div>'
@@ -437,6 +474,37 @@ def var_legend(layer: dict, scale: VarScale) -> None:
         f'border:1px solid #ccc;vertical-align:middle"></span> {zero}</div>'
         f'<div style="color:#666">Vintage: {html.escape(layer["vintage"])} · {html.escape(layer["attribution"])} '
         f'({html.escape(layer["licence"])})</div></div>', unsafe_allow_html=True)
+
+
+GAP_KPIS = ["gap_ratio", "funding_per_person_usd", "funding_shortfall_usd"]
+GAP_SCOPES = {"region": "the selected region", "country": "each country"}
+GAP_NOT_RATED = [170, 170, 170, 160]        # population below MIN_POP_GAP_RATIO
+GAP_OUTSIDE = [255, 255, 255, 60]           # outside the selected region
+
+
+def gap_colour(ratio: float) -> list[int]:
+    """ColorBrewer RdBu on log2(ratio), centred on 1 and clipped at 0.25 and 4: red = under-funded, blue = above share."""
+    x = max(-2.0, min(2.0, math.log2(ratio)))
+    return ramp((x + 2) / 4, RDBU) + [190]
+
+
+def gap_legend(scope: str) -> None:
+    """Legend for the funding gap ratio: definition, comparison scope and the caveat."""
+    stops = css_gradient(RDBU)
+    labels = "".join(f"<span>{t}</span>" for t in ("0.25", "0.5", "1", "2", "4"))
+    swatch = ('<span style="display:inline-block;width:12px;height:12px;background:rgb({c});border:1px solid #ccc;'
+              'vertical-align:middle"></span> {t}')
+    st.markdown(
+        f'<div style="font-size:0.8rem;max-width:560px">'
+        f'<b>Funding gap ratio</b> = district share of corridor funding ÷ district share of population, compared within '
+        f'{GAP_SCOPES[scope]}. 1 = in line with population; red = under-funded; blue = above its population share.'
+        f'<div style="height:12px;background:linear-gradient(to right, {stops});border:1px solid #ccc"></div>'
+        f'<div style="display:flex;justify-content:space-between">{labels}</div>'
+        f'<div>{swatch.format(c="235,235,235", t="no allocated funding")} &nbsp; '
+        f'{swatch.format(c="170,170,170", t="not rated (population under 10,000)")} &nbsp; '
+        f'{swatch.format(c="255,255,255", t="outside the selected region")}</div>'
+        f'<div style="color:#666">(indicative: equal split of funding over districts; population: WorldPop 2025 R2025A, '
+        f'alpha release)</div></div>', unsafe_allow_html=True)
 
 
 REGION_KPIS = ["population_within_radius", "population_density_within_radius",
@@ -509,64 +577,123 @@ def page_map():
     values = layer_values()
     dvars = [l for l in L.visible_layers(reg, "district_variable") if l["id"] in values.columns]
     ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None]
-    st.sidebar.subheader("Layers")
     tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
-    colour_by = st.sidebar.selectbox("Colour districts by", ["funding"] + [l["id"] for l in dvars], key="l_colour",
-                                     format_func=lambda k: "Allocated corridor funding" if k == "funding"
-                                     else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
+    st.sidebar.subheader("Colour districts by")
+    colour_by = st.sidebar.radio("Colour districts by", ["funding", "gap_ratio"] + [l["id"] for l in dvars],
+                                 key="l_colour", label_visibility="collapsed",
+                                 format_func=lambda k: "Allocated corridor funding" if k == "funding"
+                                 else "Funding gap ratio" if k == "gap_ratio"
+                                 else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
+    st.sidebar.caption("Hover over a district to see its key numbers (population, density, mines, road length) "
+                       "whichever variable is coloured.")
+    gap_on = colour_by == "gap_ratio"
+    gap_scope = (st.sidebar.radio("Compare districts within", list(GAP_SCOPES), format_func=GAP_SCOPES.get,
+                                  key="m_gap_scope") if gap_on else "region")
+    st.sidebar.subheader("Overlays")
     shown_ovls = [l for l in ovls if st.sidebar.checkbox(l["label"] + tag(l), value=l["default_visible"],
                                                           key=f"l_ov_{l['id']}")]
-    var = None if colour_by == "funding" else L.by_id(reg)[colour_by]
-    fill_text = ("allocated corridor funding (all districts, independent of the radius)" if var is None
+    var = None if colour_by in ("funding", "gap_ratio") else L.by_id(reg)[colour_by]
+    fill_text = ("allocated corridor funding (all districts, independent of the radius)" if colour_by == "funding"
+                 else "funding gap ratio (indicative; compared within " + GAP_SCOPES[gap_scope] + ")" if gap_on
                  else f"{var['label']}{tag(var)} (all districts, independent of the radius)")
     rule_line.markdown(f"**Active rule:** districts with {RULES[rule].replace('R km', f'{radius} km')} of the "
-                       f"{NETWORKS[network][0].lower() + NETWORKS[network][1:]}. Red outline = selected districts; "
-                       f"blue fill = {fill_text}.")
+                       f"{NETWORKS[network][0].lower() + NETWORKS[network][1:]}. Dark grey outline = selected districts; "
+                       f"fill = {fill_text}.")
     if (var is not None and not var["publishable"]) or any(not l["publishable"] for l in shown_ovls):
         st.error(f"**{L.DRAFT_BADGE}**")
 
     base = geojson("adm2_base.geojson")
     vmax = float(alloc.allocated_funding_usd.max()) if len(alloc) else 1.0
+    gq = query(GAP_KPIS, by=["adm2_code"], metric_params={"radius_km": radius, "rule": rule, "network": network,
+                                                          "gap_scope": gap_scope})
+    gap = gq.set_index("adm2_code") if len(gq) else pd.DataFrame(columns=GAP_KPIS)
+
+    def gap_value(col: str, code: str) -> float | None:
+        if code not in gap.index or pd.isna(gap.at[code, col]):
+            return None
+        return float(gap.at[code, col])
+
     if var is not None:
         series = values[var["id"]]
-        scale = VarScale(series, var["scale"])
-    feats, selected = [], []
+        scale = VarScale(series, var["scale"], var.get("palette", L.DEFAULT_PALETTE))
+    feats, selected, gap_rows = [], [], []
+    # Registry variables shown in every district tooltip, plus the coloured one (once, in bold)
+    tip_vars = [l for l in dvars if l.get("tooltip") or l["id"] == colour_by]
     for f in base["features"]:
         p = f["properties"]
         code = p["adm2_code"]
         v = float(alloc.allocated_funding_usd.get(code, 0.0)) if len(alloc) else 0.0
         n = int(alloc.mapped_activities.get(code, 0)) if len(alloc) else 0
         sel = code in region
+        ratio = gap_value("gap_ratio", code) if sel else None
         dist = p["dist_to_rail_existing_km" if network == "existing" else "dist_to_rail_km"]
-        tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})",
-               f"Allocated corridor funding: {fmt_usd(v)}", f"Activities: {n}",
-               f"In region: {'yes' if sel else 'no'}", f"Distance to rail: {dist:.0f} km"]
-        if var is not None:
-            x = series.get(code)
-            tip.append(f"<b>{html.escape(var['label'])}{tag(var)}</b>: {fmt_value(x, var['format'])} {html.escape(var['units'])}")
-            fill = scale.colour(x)
+        tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})"]
+        for l in tip_vars:
+            x = values[l["id"]].get(code)
+            shown = "no data" if x is None or pd.isna(x) else f"{fmt_value(x, l['format'])} {html.escape(l['units'])}"
+            text = f"{html.escape(l['label'])}{tag(l)}: {shown}"
+            tip.append(f"<b>{text}</b>" if l["id"] == colour_by else text)
+        funding = f"Allocated corridor funding: {fmt_usd(v)}"
+        tip.append(f"<b>{funding}</b>" if colour_by == "funding" else funding)
+        tip += [f"Activities (by municipality named in KoBo): {n}", f"Distance to rail: {dist:.0f} km",
+                f"In selected region: {'yes' if sel else 'no'}"]
+        if sel:
+            fpp, shortfall = gap_value("funding_per_person_usd", code), gap_value("funding_shortfall_usd", code)
+            tip += [f"Funding per person: {'no data' if fpp is None else fmt_usd(fpp)}",
+                    f"Gap ratio: {'not rated' if ratio is None else f'{ratio:.2f}'}"
+                    + (f" ({GAP_SCOPES[gap_scope]})" if ratio is not None else ""),
+                    f"Funding shortfall: {'no data' if shortfall is None else fmt_usd(shortfall)}"]
+        if gap_on:
+            if not sel:
+                fill = GAP_OUTSIDE
+            elif v <= 0:
+                fill = NO_FUNDING
+            elif ratio is None:
+                fill = GAP_NOT_RATED
+            else:
+                fill = gap_colour(ratio)
+        elif var is not None:
+            fill = scale.colour(series.get(code))
         else:
             fill = _fill(v, vmax)
         feats.append({"type": "Feature", "geometry": f["geometry"], "properties": {"tip": "<br>".join(tip), "fill": fill}})
         if sel:
             selected.append({"type": "Feature", "geometry": f["geometry"], "properties": {}})
+        if sel and ratio is not None:
+            gap_rows.append({"District": p["adm2_name"], "Province": p["adm1_name"], "Country": p["country"],
+                             "Population": values["population"].get(code), "Funding (USD)": v,
+                             "Funding per person (USD)": gap_value("funding_per_person_usd", code),
+                             "Gap ratio": ratio, "Shortfall (USD)": gap_value("funding_shortfall_usd", code)})
     overlay_layers = [overlay_layer(l) for l in shown_ovls]
     layers = map_layers(fc(feats), fc(selected), buffer_feature(network, radius), rail_layer(network), overlay_layers)
     st.pydeck_chart(CompactDeck(layers=layers, map_provider="carto", map_style="light",
                              initial_view_state=pdk.ViewState(latitude=-11.5, longitude=22.5, zoom=4.3),
                              tooltip={"html": "{tip}", "style": {"fontSize": "12px"}}),
                     width="stretch")
-    if var is None:
+    if gap_on:
+        gap_legend(gap_scope)
+    elif var is None:
         legend(vmax)
     else:
         var_legend(var, scale)
+    if gap_on and gap_rows:
+        st.markdown("**Districts in the selected region, ranked by funding shortfall** (population share minus funding "
+                    "share, USD; rated districts only)")
+        t = pd.DataFrame(gap_rows).sort_values("Shortfall (USD)", ascending=False)
+        st.dataframe(t, hide_index=True, width="stretch", column_config={
+            "Population": st.column_config.NumberColumn(format="%.0f"),
+            "Funding (USD)": st.column_config.NumberColumn(format="$%.0f"),
+            "Funding per person (USD)": st.column_config.NumberColumn(format="$%.2f"),
+            "Gap ratio": st.column_config.NumberColumn(format="%.2f"),
+            "Shortfall (USD)": st.column_config.NumberColumn(format="$%.0f")})
     for l in shown_ovls:
         st.caption(f"Overlay: **{l['label']}**{tag(l)} - {L.credit_line(l)}.")
-    st.caption("Red outline: districts in the selected region. Orange outline: the matching railway buffer. Black line: existing corridor railway; orange line: proposed "
+    st.caption("Dark grey outline: districts in the selected region. Orange outline: the matching railway buffer. Black line: existing corridor railway; orange line: proposed "
                "Zambia link (hidden when 'existing only' is selected). Railway (c) OpenStreetMap contributors, ODbL; "
                "districts: World Bank Global Administrative Divisions (simplified).")
     definitions(["corridor_funding_within_radius_usd", "activities_within_radius", "allocated_funding_usd"]
-                + [m for m in REGION_KPIS + ["funding_in_selected_districts_usd"] + ZONE_KPIS if m in engine().metrics],
+                + [m for m in REGION_KPIS + ["funding_in_selected_districts_usd"] + ZONE_KPIS if m in engine().metrics]
+                + (GAP_KPIS if gap_on else []),
                 extra="The allocation of funding to districts does not depend on the radius; the radius only selects "
                       "which districts are summed.  \n" + REGION_FILTER_NOTE)
 
@@ -592,3 +719,11 @@ def page_key_actions():
 page = sidebar()
 {"Overview": page_overview, "Funding": page_funding, "Sector": page_sector, "Activities": page_activities,
  "Map": page_map, "Key Actions": page_key_actions}[page]()
+
+# ---- sidebar footer (last, so it sits below the page's own sidebar controls) ----------------------------
+st.sidebar.divider()
+st.sidebar.caption("Prototype for discussion. Not an official World Bank product. "
+                   "Funding figures are self-reported and indicative.")
+with st.sidebar.expander("Data sources and licences"):
+    credits = DATA / "CREDITS.md"
+    st.markdown(credits.read_text(encoding="utf-8") if credits.exists() else "Credits file not found.")

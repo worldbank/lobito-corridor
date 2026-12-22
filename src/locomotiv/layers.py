@@ -19,10 +19,12 @@ import yaml
 from . import config as cfg
 
 BUILDERS = ("raster_zonal_sum", "ratio_of_two_variables", "vector_length_by_class", "point_count",
-            "nearest_point_distance", "vector_overlay")
+            "nearest_point_distance", "nearest_class_distance", "vector_overlay")
 KINDS = ("district_variable", "overlay")
 SCALES = ("linear", "log")
 FORMATS = ("integer", "decimal1", "decimal2", "usd", "percent")
+PALETTES = ("Blues", "OrRd", "YlOrBr", "Greys", "Purples", "YlGn")   # ColorBrewer sequential; the app holds the hex stops
+DEFAULT_PALETTE = "Blues"
 REQUIRED = ("id", "label", "kind", "builder", "inputs", "units", "format", "scale", "description", "licence",
             "attribution", "vintage", "default_visible", "publishable")
 DISTRICT_PUBLIC = "adm2_layers.csv"          # in data/public/
@@ -68,6 +70,31 @@ def validate(reg: dict) -> list[str]:
             errs.append(f"{lid}: unknown dataset {ds!r}")
         if l["kind"] == "overlay" and l["builder"] != "vector_overlay":
             errs.append(f"{lid}: overlays use the vector_overlay builder")
+        if "tooltip" in l and not isinstance(l["tooltip"], bool):
+            errs.append(f"{lid}: tooltip must be true or false")
+        if l.get("tooltip") and l["kind"] != "district_variable":
+            errs.append(f"{lid}: tooltip applies to district_variable layers only")
+        tf = l.get("tooltip_fields")
+        if tf is not None and (not isinstance(tf, dict) or not all(isinstance(v, str) for v in tf.values())):
+            errs.append(f"{lid}: tooltip_fields must map raw field names to label strings")
+        if tf is not None and l["kind"] != "overlay":
+            errs.append(f"{lid}: tooltip_fields applies to overlay layers only")
+        if "palette" in l and (l["kind"] != "district_variable" or l["palette"] not in PALETTES):
+            errs.append(f"{lid}: palette must be one of {PALETTES} on a district_variable layer")
+    for name, ds in datasets.items():
+        if ds.get("type") == "vector_single":
+            if not isinstance(ds.get("path"), str) or "paths" in ds:
+                errs.append(f"dataset {name}: vector_single needs one 'path' (and no 'paths')")
+            if not ds.get("class_field") or not ds.get("id_field"):
+                errs.append(f"dataset {name}: vector_single needs class_field and id_field")
+        if "layer" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["layer"], str) or not ds["layer"]):
+            errs.append(f"dataset {name}: layer must be a non-empty string on a points_vector dataset")
+        if "facilities" in ds:
+            f = ds["facilities"]
+            keys = ("type_field", "operator_field", "status_field")
+            if ds.get("type") != "points_vector" or not isinstance(f, dict) or not all(f.get(k) for k in keys):
+                errs.append(f"dataset {name}: facilities needs type_field, operator_field and status_field "
+                            f"on a points_vector dataset")
     return errs
 
 

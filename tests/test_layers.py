@@ -1,6 +1,7 @@
 """Layer registry (layers/layers.yaml): schema, every entry resolves to data, the app loads every layer,
 drafts stay out of data/public/, and no public file contains an e-mail address."""
 from __future__ import annotations
+import html
 import importlib.util, json, re, shutil, tempfile
 from pathlib import Path
 
@@ -29,11 +30,148 @@ def test_registry_schema():
     assert L.validate(REG) == []
     assert tuple(REG["builders"]) == L.BUILDERS                     # the fixed list, documented in the yaml
     assert {l["builder"] for l in REG["layers"]} <= set(L.BUILDERS)
-    mines = [l for l in REG["layers"] if l["id"].startswith("mines") or l["id"] == "nearest_mine_km"]
-    assert mines and not any(l["publishable"] for l in mines)        # licences not confirmed
-    assert all("not a current register" in l["label"] or l["id"] == "nearest_mine_km" for l in mines)
+    removed = {"mines_count", "mines_count_usgs2004", "mines_count_csv", "processing_plants_count",
+               "mining_sites_count", "nearest_mine_km", "mines"}
+    assert not removed & {l["id"] for l in REG["layers"]}           # draft mine layers removed (raw files kept)
+    mines = [l for l in REG["layers"] if l["id"].startswith("mines")]
+    assert {l["id"] for l in mines} == {"mines_count_usgs2021", "mines_usgs2021"}
+    assert all(l["publishable"] for l in mines)
+    assert all("not a current mining register" in l["description"].lower() for l in mines)
     assert "alpha" in L.by_id(REG)["population"]["description"].lower()
     assert "R2024B" in L.by_id(REG)["population"]["notes"]
+
+
+def test_publishable_layers_use_no_unconfirmed_licence():
+    for l in L.layers(REG, publishable=True):
+        ds = (l.get("inputs") or {}).get("dataset")
+        if ds is None:
+            continue
+        licence = REG["datasets"][ds].get("licence", "").lower()
+        assert "non-commercial" not in licence and "unknown" not in licence, (l["id"], ds)
+
+
+def test_tooltip_fields_validated():
+    import copy
+    def layer(reg, lid):
+        return next(l for l in reg["layers"] if l["id"] == lid)
+    ok = copy.deepcopy(REG)
+    assert L.validate(ok) == []
+    bad = copy.deepcopy(REG)
+    layer(bad, "mines_usgs2021")["tooltip_fields"]["commodity"] = 3            # labels must be strings
+    assert any("tooltip_fields" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    layer(bad, "population")["tooltip"] = "yes"                                 # must be a boolean
+    assert any("tooltip must be" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    layer(bad, "mines_usgs2021")["tooltip"] = True                              # overlays cannot use tooltip
+    assert any("district_variable" in e for e in L.validate(bad))
+
+
+def test_palette_validated():
+    import copy
+    bad = copy.deepcopy(REG)
+    next(l for l in bad["layers"] if l["id"] == "population")["palette"] = "Rainbow"
+    assert any("palette" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    next(l for l in bad["layers"] if l["id"] == "mines_usgs2021")["palette"] = "Blues"   # overlays have no palette
+    assert any("palette" in e for e in L.validate(bad))
+
+
+def test_app_palettes_match_registry():
+    import ast
+    tree = ast.parse(Path(APP).read_text())
+    table = next(n.value for n in tree.body
+                 if isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "PALETTES" for t in n.targets))
+    assert set(ast.literal_eval(table)) == set(L.PALETTES)
+
+
+def test_population_legend_uses_orrd(monkeypatch):
+    at = _map(monkeypatch, draft=False)
+    at.sidebar.radio(key="l_colour").set_value("population")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    html = " ".join(m.value for m in at.markdown)
+    assert "rgb(254,240,217)" in html and "rgb(179,0,0)" in html   # OrRd light and dark ends
+    assert "rgb(247,251,255)" not in html                           # Blues light end not used for population
+
+
+def test_layer_key_validated_on_points_vector_only():
+    import copy
+    ok = copy.deepcopy(REG)
+    assert ok["datasets"]["mines_usgs2021"]["layer"] == "AFR_Mineral_Facilities"
+    assert L.validate(ok) == []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["mines_usgs2021"]["layer"] = ""                 # must be a non-empty string
+    assert L.validate(bad) != []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["tmp_polygons"] = {"type": "polygons_vector", "path": "x", "layer": "y"}
+    assert any("layer" in e for e in L.validate(bad))              # only points_vector may set it
+
+
+def test_vector_single_dataset_validated():
+    import copy
+    ok = copy.deepcopy(REG)
+    assert ok["datasets"]["power_lines"]["type"] == "vector_single"
+    assert L.validate(ok) == []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["power_lines"]["paths"] = {"AGO": "x"}          # one file, not per-country paths
+    assert any("vector_single" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    del bad["datasets"]["power_substations"]["class_field"]
+    assert any("class_field" in e for e in L.validate(bad))
+
+
+def test_voltage_rules_select_lines(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+    from locomotiv.layer_build import Ctx, vector_length_by_class
+    lines = gpd.GeoDataFrame(
+        {"id": ["a", "b", "c", "d"], "class": ["power_line", "power_line", "power_line", "minor_line"],
+         "voltage_v": [220000.0, 33000.0, None, 66000.0]},
+        geometry=[LineString([(0.1, 0.5), (0.9, 0.5)]), LineString([(0.1, 0.2), (0.9, 0.2)]),
+                  LineString([(0.1, 0.8), (0.9, 0.8)]), LineString([(0.1, 0.35), (0.9, 0.35)])], crs=4326)
+    path = tmp_path / "lines.gpkg"
+    lines.to_file(path, driver="GPKG")
+    reg = {"datasets": {"lines": {"type": "vector_single", "path": str(path), "id_field": "id", "class_field": "class"}}}
+    ctx = Ctx(reg=reg, base=gpd.GeoDataFrame({"adm2_code": ["X1"]}, geometry=[box(0, 0, 1, 1)], crs=4326))
+    inputs = {"dataset": "lines", "classes": ["power_line", "minor_line"], "voltage_field": "voltage_v"}
+    high = vector_length_by_class({"id": "hv", "inputs": {**inputs, "min_voltage": 66000}}, ctx)["X1"]
+    unknown = vector_length_by_class({"id": "unk", "inputs": {**inputs, "unknown_voltage": True}}, ctx)["X1"]
+    one_line_km = 0.8 * 111.3                                   # 0.8 degrees of longitude, approximately
+    assert high == pytest.approx(2 * one_line_km, rel=0.02)     # 220 kV and 66 kV kept; 33 kV dropped
+    assert unknown == pytest.approx(one_line_km, rel=0.02)      # only the untagged line
+
+
+def test_facilities_key_validated():
+    import copy
+    bad = copy.deepcopy(REG)
+    del bad["datasets"]["mines_usgs2021"]["facilities"]["status_field"]
+    assert any("facilities" in e for e in L.validate(bad))
+
+
+def test_facility_merge_gives_unique_stable_ids():
+    import geopandas as gpd
+    from locomotiv.layer_build import collapse_facilities
+    ds = {"id_field": "FeatureUID", "name_field": "FeatureNam", "commodity_field": "DsgAttr02",
+          "facilities": {"type_field": "FeatureTyp", "operator_field": "OperateNam", "status_field": "LocOpStat"}}
+    rows = [  # (uid, name, type, commodity, operator, status, lat, lon)
+        ("U1", "Mine A", "Mines and Quarries", "Copper", "Op X", "Active", -12.0, 27.0),
+        ("U1", "Mine A", "Mines and Quarries", "Cobalt", "Op X", "Active", -12.0, 27.0),   # same facility, 2nd commodity
+        ("U1", "Mine A", "Mines and Quarries", "Copper", "Op X", "Active", -12.0, 27.0),   # exact duplicate
+        ("U1", "Mine A", "Mines and Quarries", "Copper", "Op X", "Active", -11.0, 26.0),   # same name, other site
+        ("U1", "Mine A", "Mineral Processing Plants", "Copper", "Op X", "Active", -12.0, 27.0),  # same site, other type
+        ("U2", "Plant B", "Mineral Processing Plants", "Zinc", None, "Active", -12.5, 27.5),
+    ]
+    df = pd.DataFrame(rows, columns=["FeatureUID", "FeatureNam", "FeatureTyp", "DsgAttr02",
+                                     "OperateNam", "LocOpStat", "lat", "lon"])
+    g = gpd.GeoDataFrame(df.drop(columns=["lat", "lon"]),
+                         geometry=gpd.points_from_xy(df["lon"], df["lat"]), crs=4326)
+    out = collapse_facilities(g, ds, log=lambda *_: None)
+    assert len(out) == 4                                           # 6 rows: 1 exact duplicate, 1 merge
+    assert out["source_id"].is_unique                              # same site, two types: two ids
+    assert set(out["DsgAttr02"]) == {"Copper, Cobalt", "Copper", "Zinc"}
+    shuffled = collapse_facilities(g.sample(frac=1, random_state=1).reset_index(drop=True), ds, log=lambda *_: None)
+    assert sorted(shuffled["source_id"]) == sorted(out["source_id"])
 
 
 def test_registry_inputs_exist():
@@ -117,10 +255,10 @@ def _map(monkeypatch, draft: bool):
 @pytest.mark.parametrize("draft", [False, True])
 def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
-    values = ["funding"] + [l["id"] for l in L.visible_layers(REG, "district_variable", draft)]
-    assert len(at.sidebar.selectbox(key="l_colour").options) == len(values)
+    values = ["funding", "gap_ratio"] + [l["id"] for l in L.visible_layers(REG, "district_variable", draft)]
+    assert len(at.sidebar.radio(key="l_colour").options) == len(values)
     for v in values:
-        at.sidebar.selectbox(key="l_colour").set_value(v)
+        at.sidebar.radio(key="l_colour").set_value(v)
         for l in L.visible_layers(REG, "overlay", draft):
             at.sidebar.checkbox(key=f"l_ov_{l['id']}").check()
         at.run()
@@ -129,11 +267,13 @@ def test_app_loads_every_layer(monkeypatch, draft):
         ids = [l["id"] for l in spec["layers"]]
         assert ids[-1] == "rail" and ids[:3] == ["districts", "buffer", "selected"]
         assert [i for i in ids if i.startswith("overlay_")] == [f"overlay_{l['id']}" for l in L.visible_layers(REG, "overlay", draft)]
-        if v != "funding":
+        legend = " ".join(m.value for m in at.markdown)
+        if v == "gap_ratio":
+            assert "Funding gap ratio" in legend and "indicative: equal split of funding over districts" in legend
+        elif v != "funding":
             layer = L.by_id(REG)[v]
-            legend = " ".join(m.value for m in at.markdown)
             assert layer["units"] in legend and layer["vintage"] in legend and f"{layer['scale']} colour scale" in legend
-            assert layer["label"] in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
+            assert html.escape(layer["label"]) in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
 
 
 def test_app_hides_drafts_without_env(monkeypatch):
@@ -144,11 +284,26 @@ def test_app_hides_drafts_without_env(monkeypatch):
     assert not any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
 
 
-def test_app_shows_draft_badge_with_env(monkeypatch):
-    at = _map(monkeypatch, draft=True)
-    assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
-    draft = [l for l in L.layers(REG, "district_variable", publishable=False)][0]
-    at.sidebar.selectbox(key="l_colour").set_value(draft["id"])
-    at.run()
-    assert any(L.DRAFT_BADGE in e.value for e in at.error)              # badge on the map page too
-    assert any(L.DRAFT_BADGE in m.value for m in at.markdown)           # and in the legend
+def test_app_shows_draft_badge_with_env(monkeypatch, tmp_path):
+    """No draft layer lives in the registry: inject one for this test only, with its own staging folder."""
+    st = pytest.importorskip("streamlit")
+    draft_layer = {**L.by_id(REG)["population"], "id": "test_draft_var", "label": "Test draft variable",
+                   "inputs": {}, "tooltip": False, "publishable": False, "default_visible": False}
+    reg = {**REG, "layers": [*REG["layers"], draft_layer]}
+    codes = pd.read_csv(cfg.PUBLIC_DIR / "adm2_layers.csv", encoding="utf-8-sig")["adm2_code"]
+    pd.DataFrame({"adm2_code": codes, "test_draft_var": range(len(codes))}).to_csv(
+        tmp_path / "adm2_layers_draft.csv", index=False, encoding="utf-8-sig")
+    monkeypatch.setattr(L, "load_registry", lambda *a, **k: reg)
+    monkeypatch.setattr(cfg, "STAGING_DIR", tmp_path)
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    try:
+        at = _map(monkeypatch, draft=True)
+        assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
+        at.sidebar.radio(key="l_colour").set_value("test_draft_var")
+        at.run()
+        assert any(L.DRAFT_BADGE in e.value for e in at.error)          # badge on the map page too
+        assert any(L.DRAFT_BADGE in m.value for m in at.markdown)       # and in the legend
+    finally:
+        st.cache_data.clear()
+        st.cache_resource.clear()

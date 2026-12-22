@@ -7,7 +7,7 @@ CRSs: areas and lengths in cfg.CRS_AREA (Lambert azimuthal equal-area; road leng
 total error <= 0.015 %), distances in cfg.CRS_DISTANCE (azimuthal equidistant centred on the corridor).
 """
 from __future__ import annotations
-import json, re, time, unicodedata
+import hashlib, json, re, time, unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,15 +43,17 @@ def _path(p: str) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------ datasets
-def roads(ctx: Ctx, name: str, classes: list[str]) -> gpd.GeoDataFrame:
-    """OSM roads of the given classes from all country extracts, de-duplicated on osm_id (EPSG:4326)."""
-    key = (name, tuple(sorted(classes)))
+def roads(ctx: Ctx, name: str, classes: list[str], extra: list[str] = ()) -> gpd.GeoDataFrame:
+    """Features of the given classes from all country extracts (`paths`) or from one file (`path`),
+    de-duplicated on id_field (EPSG:4326). `extra` are further attribute columns to keep."""
+    key = (name, tuple(sorted(classes)), tuple(extra))
     if key not in ctx.cache:
         ds = ctx.ds(name)
         where = f"{ds['class_field']} IN ({', '.join(repr(c) for c in classes)})"
         parts = []
-        for iso3, p in ds["paths"].items():
-            g = pyogrio.read_dataframe(_path(p), columns=[ds["id_field"], ds["class_field"]], where=where, use_arrow=True)
+        for iso3, p in (ds["paths"] if "paths" in ds else {"": ds["path"]}).items():
+            g = pyogrio.read_dataframe(_path(p), columns=[ds["id_field"], ds["class_field"], *extra], where=where,
+                                       use_arrow=True)
             g["extract"] = iso3
             parts.append(g)
         g = pd.concat(parts, ignore_index=True)
@@ -80,6 +82,76 @@ def _classify(g: pd.DataFrame, rule: dict) -> pd.Series:
     return out
 
 
+FACILITY_KEY_DP = 6                          # decimal places of lat/lon in a facility key (about 0.1 m)
+
+
+def _join_distinct(values: pd.Series) -> str | None:
+    """Distinct non-empty values in source order, joined with ', ' (None when there are none)."""
+    vals = [str(v).strip() for v in values if pd.notna(v) and str(v).strip()]
+    return ", ".join(dict.fromkeys(vals)) or None
+
+
+def _facility_source_id(fid: str, name: str, lat: float, lon: float, ftype: str) -> str:
+    digest = hashlib.sha1(f"{name}|{lat:.6f}|{lon:.6f}|{ftype}".encode("utf-8")).hexdigest()[:8]
+    return f"{fid}-{digest}"
+
+
+def collapse_facilities(g: gpd.GeoDataFrame, ds: dict, log=print,
+                        countries: gpd.GeoDataFrame | None = None) -> gpd.GeoDataFrame:
+    """One point per facility, for a release that lists a facility once per commodity (`facilities:` in layers.yaml).
+
+    1. Exact duplicate rows (every attribute and the geometry identical) are dropped.
+    2. Rows with the same id, name, type and lat/lon (6 dp) become one point: commodity = the distinct commodities
+       in source order joined with ", "; other fields keep their first non-empty value. Facilities whose operator
+       or status differ between rows are logged.
+    3. source_id = id + "-" + sha1(name|lat|lon|type)[:8]; raises if the ids are not unique.
+    Returns the input columns plus source_id. The ids do not depend on row order.
+    """
+    f = ds["facilities"]
+    id_f, name_f, comm_f = ds["id_field"], ds["name_field"], ds["commodity_field"]
+    type_f, op_f, st_f = f["type_field"], f["operator_field"], f["status_field"]
+    cols = [c for c in g.columns if c != "geometry"]
+
+    def where(rows: gpd.GeoDataFrame) -> str:
+        if countries is None or rows.empty:
+            return ""
+        j = gpd.sjoin(rows[["geometry"]], countries, predicate="within", how="inner")
+        return f" ({len(j)} inside the three countries: {j.iso3.value_counts().sort_index().to_dict()})"
+
+    raw = g
+    attrs = raw[cols].astype(object).where(raw[cols].notna(), "").astype(str)
+    sig = pd.Series(["|".join(t) for t in attrs.itertuples(index=False, name=None)], index=raw.index)
+    sig = sig + "|" + raw.geometry.to_wkt()
+    dup = sig.duplicated(keep="first").to_numpy()
+    log(f"  facilities: {int(dup.sum())} exact duplicate rows dropped, globally{where(raw[dup])}")
+    g = raw[~dup].assign(lat=lambda d: d.geometry.y.round(FACILITY_KEY_DP),
+                         lon=lambda d: d.geometry.x.round(FACILITY_KEY_DP))
+
+    key = [id_f, name_f, "lat", "lon", type_f]
+    grp = g.drop(columns="geometry").groupby(key, sort=False, dropna=False)
+    sizes = grp.size()
+    conflicts = grp[[op_f, st_f]].nunique(dropna=True).gt(1).any(axis=1)
+    log(f"  facilities: {int((sizes > 1).sum())} listed once per commodity ({int((sizes - 1).sum())} rows merged); "
+        f"{int(conflicts.sum())} with differing operator or status")
+    for k in conflicts[conflicts].index:
+        log(f"    differing operator/status: {k[0]} {k[1]} ({k[4]})")
+
+    out = grp.first()                                         # first non-empty value per field
+    out[comm_f] = grp[comm_f].agg(_join_distinct)
+    out = out.reset_index()
+    out["source_id"] = [_facility_source_id(i, n, la, lo, t) for i, n, la, lo, t in
+                        zip(out[id_f].astype(str), out[name_f].astype(str), out["lat"], out["lon"],
+                            out[type_f].astype(str))]
+    clash = out["source_id"].duplicated(keep=False)
+    if clash.any():
+        raise ValueError(f"source_id not unique for {int(clash.sum())} facilities: "
+                         f"{out.loc[clash, [id_f, name_f, 'lat', 'lon', type_f]].values.tolist()}")
+    geometry = gpd.points_from_xy(out["lon"], out["lat"], crs=g.crs)
+    out = gpd.GeoDataFrame(out[cols + ["source_id"]], geometry=geometry, crs=g.crs)
+    log(f"  facilities: {len(raw)} rows -> {len(out)} points")
+    return out
+
+
 def points(ctx: Ctx, name: str) -> gpd.GeoDataFrame:
     """Point dataset clipped to the three countries (point in district), with source/source_id/name/commodity."""
     if name in ctx.cache:
@@ -92,12 +164,15 @@ def points(ctx: Ctx, name: str) -> gpd.GeoDataFrame:
             df = pd.read_csv(_path(ds["path"]), encoding="utf-8-sig")
             g = gpd.GeoDataFrame(df, geometry=gpd.points_from_xy(df[ds["x"]], df[ds["y"]]), crs=4326)
         else:
-            g = pyogrio.read_dataframe(_path(ds["path"])).to_crs(4326)
+            g = pyogrio.read_dataframe(_path(ds["path"]), layer=ds.get("layer")).to_crs(4326)   # layer: None = default
         g = g[ds["keep_fields"] + ["geometry"]].copy()
         for col, vals in (ds.get("placeholders") or {}).items():
             g[col] = g[col].where(~g[col].isin(vals), None)          # placeholders -> missing
         g.insert(0, "source", name)
-        g.insert(1, "source_id", g[ds["id_field"]].astype(str))
+        if ds.get("facilities"):                                    # one point per facility; adds source_id
+            g = collapse_facilities(g, ds, log=ctx.log, countries=ctx.base[["iso3", "geometry"]])
+        else:
+            g.insert(1, "source_id", g[ds["id_field"]].astype(str))
         g.insert(2, "name", g[ds["name_field"]].astype(str))
         g.insert(3, "commodity", g[ds["commodity_field"]].astype(str))   # text (USGS) or code (CSV): never relabelled
         g.insert(4, "licence", ds["licence"])
@@ -268,10 +343,27 @@ def ratio_of_two_variables(layer: dict, ctx: Ctx) -> pd.Series:
     return out
 
 
+def _voltage_extra(i: dict) -> list[str]:
+    """Extra attribute columns a line builder needs for its voltage rule."""
+    return [i["voltage_field"]] if "voltage_field" in i else []
+
+
+def _voltage_filter(r: gpd.GeoDataFrame, i: dict) -> gpd.GeoDataFrame:
+    """Optional voltage selection for line datasets (volts): `min_voltage` keeps lines at or above it,
+    `unknown_voltage: true` keeps lines with no voltage. Both need `voltage_field`."""
+    if "min_voltage" not in i and not i.get("unknown_voltage"):
+        return r
+    if "voltage_field" not in i:
+        raise ValueError("min_voltage / unknown_voltage need voltage_field")
+    v = r[i["voltage_field"]]
+    return r[v.isna() if i.get("unknown_voltage") else v >= i["min_voltage"]]
+
+
 def vector_length_by_class(layer: dict, ctx: Ctx) -> pd.Series:
     """km of lines of the given classes inside each district (lines cut at district borders), equal-area CRS."""
     i = layer["inputs"]
-    r = roads(ctx, i["dataset"], i["classes"]).to_crs(cfg.CRS_AREA)
+    r = _voltage_filter(roads(ctx, i["dataset"], i["classes"], _voltage_extra(i)), i)
+    r = r[r.geom_type.isin(["LineString", "MultiLineString"])].to_crs(cfg.CRS_AREA)   # drops stray polygons (power)
     polys = ctx.base[["adm2_code", "geometry"]].to_crs(cfg.CRS_AREA)
     pairs = gpd.sjoin(r[["fclass", "geometry"]], polys, predicate="intersects", how="inner")
     line = pairs.geometry.values
@@ -285,7 +377,10 @@ def vector_length_by_class(layer: dict, ctx: Ctx) -> pd.Series:
     out = pairs.groupby("adm2_code").km.sum().reindex(ctx.base.adm2_code).fillna(0.0).rename(layer["id"])
     total_in = float(r.length.sum() / 1000)
     by_class = pairs.groupby("fclass").km.sum().sort_values(ascending=False)
-    ctx.log(f"  {layer['id']}: field 'fclass', classes {i['classes']}; {len(r):,} lines, {total_in:,.0f} km in the extracts, "
+    ctx.log(f"  {layer['id']}: field 'fclass', classes {i['classes']}"
+            + (f", voltage >= {i['min_voltage']} V" if "min_voltage" in i else "")
+            + (", voltage unknown only" if i.get("unknown_voltage") else "")
+            + f"; {len(r):,} lines, {total_in:,.0f} km in the extracts, "
             f"{out.sum():,.0f} km inside the districts ({int(cut.sum()):,} line-district pieces cut at borders)")
     ctx.log("     km by class inside districts: " + ", ".join(f"{k} {v:,.0f}" for k, v in by_class.items()))
     return out
@@ -314,6 +409,18 @@ def nearest_point_distance(layer: dict, ctx: Ctx) -> pd.Series:
     return out
 
 
+def nearest_class_distance(layer: dict, ctx: Ctx) -> pd.Series:
+    """km from each district to the nearest feature of the given classes (0 if the feature is inside it)."""
+    i = layer["inputs"]
+    p = roads(ctx, i["dataset"], i["classes"]).to_crs(cfg.CRS_DISTANCE)[["geometry"]]
+    d = ctx.base[["adm2_code", "geometry"]].to_crs(cfg.CRS_DISTANCE)
+    j = gpd.sjoin_nearest(d, p, distance_col="m")
+    out = (j.groupby("adm2_code").m.min() / 1000).reindex(ctx.base.adm2_code).rename(layer["id"])
+    ctx.log(f"  {layer['id']}: {len(p):,} features of classes {i['classes']}; 0 km for {int((out == 0).sum())} districts, "
+            f"median {out.median():.0f} km, max {out.max():.0f} km")
+    return out
+
+
 def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
     i = layer["inputs"]
     ds = ctx.ds(i["dataset"])
@@ -324,7 +431,7 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
                 g[c] = g[c].where(g[c].notna(), None)
         ctx.log(f"  {layer['id']}: {len(g)} points ({g.source.value_counts().to_dict()})")
         return g
-    r = roads(ctx, i["dataset"], i["classes"])
+    r = _voltage_filter(roads(ctx, i["dataset"], i["classes"], _voltage_extra(i)), i)
     buf = gpd.read_parquet(cfg.RAIL_BUFFERS if i.get("clip_network", "corridor") == "corridor" else cfg.RAIL_BUFFERS_EXISTING)
     zone = buf[buf.radius_km == i["clip_rail_buffer_km"]].to_crs(4326)
     clipped = gpd.clip(r[["fclass", "geometry"]], zone).explode(ignore_index=True)
@@ -350,7 +457,7 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
 
 
 BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, ratio_of_two_variables, vector_length_by_class,
-                                         point_count, nearest_point_distance, vector_overlay)}
+                                         point_count, nearest_point_distance, nearest_class_distance, vector_overlay)}
 assert set(BUILDER_FUNCS) == set(L.BUILDERS)
 
 

@@ -80,6 +80,7 @@ ADM2_FIELDS = {          # lookup column -> property in ADM2_SOURCE_GEOJSON
 
 METRICS_SPEC = ROOT / "metrics" / "metrics.yaml"
 LAYERS_SPEC = ROOT / "layers" / "layers.yaml"                 # layer registry (district variables + map overlays)
+QUESTIONS_SPEC = ROOT / "questions" / "questions.yaml"       # question bank (questions -> metrics), see locomotiv.questions
 ADM2_LAYERS = OUT_DIR / "adm2_layers.parquet"                 # scripts/build_layers.py: one row per adm2_code
 ADM2_ZONE_TOTALS = OUT_DIR / "adm2_zone_totals.parquet"       # scripts/build_layers.py: exact totals inside each rail buffer
 OVERLAY_DIR = OUT_DIR / "overlays"                            # publishable overlays (copied to public/ by the bundle)
@@ -134,3 +135,4 @@ PROVINCE_ALIASES = {"Luanda Sul": "Lunda Sul", "Luanda-Sul": "Lunda Sul", "Luand
 # Which _validation_status values are shown on the dashboard. The 2026-08 workbook
 # kept everything, including 'On Hold' and 'Not Approved'. Decide this explicitly.
 INCLUDE_VALIDATION = None  # None = keep all; or e.g. {"Approved", None}
+MIN_POP_GAP_RATIO = 10_000  # funding gap ratio is not rated below this whole-district population (metrics.funding_gap)

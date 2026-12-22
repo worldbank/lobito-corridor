@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from locomotiv import config as cfg
-from locomotiv.metrics import MetricEngine
+from locomotiv.metrics import MetricEngine, funding_gap
 
 PUB = cfg.PUBLIC_DIR
 if not (PUB / "adm2_layers.csv").exists() or not (PUB / "dim_adm2.csv").exists():
@@ -270,22 +270,81 @@ def test_zone_radius_must_be_on_ladder(q, data):
         q.query(["population_in_zone"], metric_params={"radius_km": 60})
 
 
-# ---- draft table ----------------------------------------------------------------------------------------
-def test_draft_mines_metric_needs_staging(q):
-    with pytest.raises(ValueError, match="adm2_layers_draft"):
-        q.query(["mines_count_within_radius"])
-
-
-def test_draft_mines_metric_with_staging():
-    f = cfg.STAGING_DIR / "adm2_layers_draft.csv"
-    if not f.exists():
-        pytest.skip("data/staging not built")
-    q = MetricEngine.from_dir(PUB, extra_dirs=[cfg.STAGING_DIR])
-    draft, dim = _csv("adm2_layers_draft", cfg.STAGING_DIR), _csv("dim_adm2")
+# ---- mines (USGS 2021, publishable) ---------------------------------------------------------------------
+def test_mines_metric_matches_public_table(q):
+    mines, dim = _csv("adm2_layers"), _csv("dim_adm2")
     for r in RADII:
         codes = set(dim.adm2_code[dim.dist_to_rail_km <= r])
-        got = q.query(["mines_count_within_radius"], metric_params={"radius_km": r}).iloc[0, 0]
-        assert got == draft[draft.adm2_code.isin(codes)].mines_count.sum()
+        got = q.query(["mines_within_radius"], metric_params={"radius_km": r}).iloc[0, 0]
+        assert got == mines[mines.adm2_code.isin(codes)].mines_count_usgs2021.sum()
     zm = set(dim.adm2_code[dim.country_label == "Zambia"])
-    got = q.query(["mines_count_within_radius"], filters={"country": ["Zambia"]}, metric_params={"radius_km": 1e9}).iloc[0, 0]
-    assert got == draft[draft.adm2_code.isin(zm)].mines_count.sum()
+    got = q.query(["mines_within_radius"], filters={"country": ["Zambia"]}, metric_params={"radius_km": 1e9}).iloc[0, 0]
+    assert got == mines[mines.adm2_code.isin(zm)].mines_count_usgs2021.sum()
+
+
+# ---- funding gap ratio (district rows from MetricEngine.district_table, ratio in metrics.funding_gap) -------------
+def test_district_table_matches_pandas_region_and_funding(q):
+    dim, link, act = _csv("dim_adm2"), _csv("link_activity_adm2"), _csv("dim_activity")
+    sector = act.sector.dropna().sort_values().iloc[0]
+    rows = q.district_table(filters={"sector": [sector]}, metric_params={"radius_km": 100})
+    inside = dim[dim.dist_to_rail_km <= 100].set_index("adm2_code")
+    assert set(rows.adm2_code) == set(inside.index)
+    ok = set(act.activity_id[act.sector == sector])
+    f = link[link.activity_id.isin(ok)].groupby("adm2_code").funding_alloc_usd.sum()
+    got = rows.set_index("adm2_code")
+    assert got.funding.reindex(inside.index).fillna(0).values == pytest.approx(f.reindex(inside.index).fillna(0).values)
+    assert got.population.values == pytest.approx(
+        _csv("adm2_layers").set_index("adm2_code").population.reindex(got.index).values)
+
+
+def test_district_table_totals_equal_registry_metrics(q):
+    f = {"sector": [_csv("dim_activity").sector.dropna().sort_values().iloc[0]]}
+    params = {"radius_km": 175, "rule": "centroid"}
+    d = q.district_table(filters=f, metric_params=params)
+    reg = q.query(["population_within_radius", "funding_in_selected_districts_usd"], filters=f,
+                  metric_params=params).iloc[0]
+    assert d.population.sum() == pytest.approx(reg.population_within_radius, rel=1e-9)
+    assert d.funding.sum() == pytest.approx(reg.funding_in_selected_districts_usd, rel=1e-9)
+
+
+@pytest.mark.parametrize("scope", ["region", "country"])
+def test_gap_ratio_population_weighted_mean_is_one(q, scope):
+    d = q.district_table(metric_params={"radius_km": 100})
+    pos = funding_gap(d, scope=scope).query("population > 0")
+    groups = pos.groupby("country") if scope == "country" else [(None, pos)]
+    for _, grp in groups:
+        assert (grp.population * grp.gap_ratio_raw).sum() / grp.population.sum() == pytest.approx(1.0, rel=1e-9)
+
+
+def test_gap_ratio_not_rated_below_threshold_but_counted_in_totals(q):
+    d = q.district_table(metric_params={"radius_km": 100})
+    g = funding_gap(d)
+    assert (g.rated == (g.population >= cfg.MIN_POP_GAP_RATIO)).all()
+    assert g.loc[~g.rated, "gap_ratio"].isna().all()
+    assert g.loc[g.rated, "gap_ratio"].equals(g.loc[g.rated, "gap_ratio_raw"])
+    # the unrated (small) districts still enter the totals: the region ratio sums over every district
+    assert (~g.rated).any()  # the test is only meaningful if some district is below the threshold
+    assert g.shortfall_usd.sum() == pytest.approx(0.0, abs=1e-6)
+
+
+
+@pytest.mark.parametrize("radius", [100, 175])
+@pytest.mark.parametrize("scope", ["region", "country"])
+@pytest.mark.parametrize("with_sector", [False, True])
+def test_registry_gap_metrics_by_district_equal_funding_gap(q, data, radius, scope, with_sector):
+    filters = {"sector": [top_sector(data)]} if with_sector else None
+    ref = funding_gap(q.district_table(filters=filters, metric_params={"radius_km": radius}), scope=scope)
+    ref = ref.set_index("adm2_code")
+    reg = q.query(["gap_ratio", "funding_per_person_usd", "funding_shortfall_usd"], by=["adm2_code"],
+                  filters=filters, metric_params={"radius_km": radius, "gap_scope": scope}).set_index("adm2_code")
+    got = reg.loc[ref.index]
+    for col, ref_col in [("gap_ratio", "gap_ratio"), ("funding_per_person_usd", "funding_per_person"),
+                         ("funding_shortfall_usd", "shortfall_usd")]:
+        assert got[col].astype(float).values == pytest.approx(ref[ref_col].astype(float).values,
+                                                              rel=1e-9, abs=1e-9, nan_ok=True), col
+
+
+@pytest.mark.parametrize("metric", ["gap_ratio", "funding_per_person_usd", "funding_shortfall_usd"])
+def test_gap_metrics_require_grouping_by_district(q, metric):
+    with pytest.raises(ValueError, match="must be grouped by"):
+        q.query([metric], by=[], metric_params={"radius_km": 100})
