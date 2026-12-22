@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 3086,
-      "sha256": "feee14ba211fd6447ecd6352656598c173b913a4b8f611819791a339b8e3e5c0",
+      "bytes": 2898,
+      "sha256": "4bcde145d22d6adcaa41839b01898f36cb464399a74766118242652ae35c6af6",
       "layer_ids": []
     },
     {
@@ -15,8 +15,8 @@
     },
     {
       "file": "adm2_layers.csv",
-      "bytes": 97206,
-      "sha256": "38084b64dfbb01f52820bccf85d422e7021afe374ce1d352a7c4e3d6a15c87c6",
+      "bytes": 92749,
+      "sha256": "12bf48e4e0c5db4eede80f9676765c7b7ff01b8585b85f994ebd8ef6db12a841",
       "layer_ids": [
         "population",
         "population_density",
@@ -26,7 +26,6 @@
         "road_density_major",
         "mines_count_usgs2021",
         "grid_km_transmission",
-        "grid_km_unknown_voltage",
         "nearest_substation_km"
       ]
     },

@@ -16,11 +16,19 @@ import html
 import json
 import math
 from datetime import date
+from pathlib import Path
+import sys
 
 import pandas as pd
 import plotly.express as px
 import pydeck as pdk
 import streamlit as st
+
+# Community Cloud does not install the project (no `uv sync`), so add src/ to the import path if needed.
+try:
+    import locomotiv  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from locomotiv import config as cfg, layers as L
 from locomotiv.formatting import fmt_int, fmt_usd, fmt_value
@@ -711,3 +719,11 @@ def page_key_actions():
 page = sidebar()
 {"Overview": page_overview, "Funding": page_funding, "Sector": page_sector, "Activities": page_activities,
  "Map": page_map, "Key Actions": page_key_actions}[page]()
+
+# ---- sidebar footer (last, so it sits below the page's own sidebar controls) ----------------------------
+st.sidebar.divider()
+st.sidebar.caption("Prototype for discussion. Not an official World Bank product. "
+                   "Funding figures are self-reported and indicative.")
+with st.sidebar.expander("Data sources and licences"):
+    credits = DATA / "CREDITS.md"
+    st.markdown(credits.read_text(encoding="utf-8") if credits.exists() else "Credits file not found.")

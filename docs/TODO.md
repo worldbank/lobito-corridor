@@ -27,3 +27,8 @@ Recorded 2026-12-14. Each needs a decision, a data source or someone outside the
 - [ ] **Angola coverage.** USGS 2021 has 8 mine-class records in Angola, all diamonds.
 - [ ] **Offshore points outside every district** (AGO013, COD031): excluded from the overlay and the counts.
 - [ ] **MRDS** is kept in scripts/consolidate_mines.py only (exploratory, not in the registry).
+
+## Grid: data-quality review (parked)
+- [ ] **Compare high-voltage km per country with official network lengths** (ZESCO for Zambia, SNEL for DRC, RNT for Angola). OSM coverage is incomplete, so OSM km is a lower bound.
+- [ ] **Check parallel and duplicate ways.** Parallel circuits and duplicated ways may be counted twice in grid_km_transmission.
+- [ ] **Unknown-voltage lines** (grid_km_unknown_voltage) are a draft for QA only; decide whether any are tagged or excluded.

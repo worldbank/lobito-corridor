@@ -307,12 +307,12 @@ layers:
     description: >-
       Length of power lines (OSM power=line and power=minor_line, as carried by Overture) inside the district
       whose voltage is not tagged. Not included in grid_km_transmission; shown so the gap is visible. Parallel
-      circuits may be counted twice. OSM coverage is incomplete, especially in DRC and Angola.
+      circuits may be counted twice. OSM coverage is incomplete, especially in DRC and Angola. QA only.
     licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
     attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
     vintage: "Overture release 2026-11-18.0"
     default_visible: false
-    publishable: true
+    publishable: false
 
   - id: grid_km_distribution
     label: Distribution lines (km)
