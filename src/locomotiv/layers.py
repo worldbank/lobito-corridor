@@ -19,7 +19,7 @@ import yaml
 from . import config as cfg
 
 BUILDERS = ("raster_zonal_sum", "ratio_of_two_variables", "vector_length_by_class", "point_count",
-            "nearest_point_distance", "vector_overlay")
+            "nearest_point_distance", "nearest_class_distance", "vector_overlay")
 KINDS = ("district_variable", "overlay")
 SCALES = ("linear", "log")
 FORMATS = ("integer", "decimal1", "decimal2", "usd", "percent")
@@ -78,6 +78,11 @@ def validate(reg: dict) -> list[str]:
         if tf is not None and l["kind"] != "overlay":
             errs.append(f"{lid}: tooltip_fields applies to overlay layers only")
     for name, ds in datasets.items():
+        if ds.get("type") == "vector_single":
+            if not isinstance(ds.get("path"), str) or "paths" in ds:
+                errs.append(f"dataset {name}: vector_single needs one 'path' (and no 'paths')")
+            if not ds.get("class_field") or not ds.get("id_field"):
+                errs.append(f"dataset {name}: vector_single needs class_field and id_field")
         if "layer" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["layer"], str) or not ds["layer"]):
             errs.append(f"dataset {name}: layer must be a non-empty string on a points_vector dataset")
         if "facilities" in ds:

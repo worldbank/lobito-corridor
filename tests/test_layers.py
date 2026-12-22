@@ -79,6 +79,19 @@ def test_layer_key_validated_on_points_vector_only():
     assert any("layer" in e for e in L.validate(bad))              # only points_vector may set it
 
 
+def test_vector_single_dataset_validated():
+    import copy
+    ok = copy.deepcopy(REG)
+    assert ok["datasets"]["power_lines"]["type"] == "vector_single"
+    assert L.validate(ok) == []
+    bad = copy.deepcopy(REG)
+    bad["datasets"]["power_lines"]["paths"] = {"AGO": "x"}          # one file, not per-country paths
+    assert any("vector_single" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    del bad["datasets"]["power_substations"]["class_field"]
+    assert any("class_field" in e for e in L.validate(bad))
+
+
 def test_facilities_key_validated():
     import copy
     bad = copy.deepcopy(REG)

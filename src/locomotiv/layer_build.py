@@ -44,13 +44,14 @@ def _path(p: str) -> Path:
 
 # ------------------------------------------------------------------------------------------------ datasets
 def roads(ctx: Ctx, name: str, classes: list[str]) -> gpd.GeoDataFrame:
-    """OSM roads of the given classes from all country extracts, de-duplicated on osm_id (EPSG:4326)."""
+    """Features of the given classes from all country extracts (`paths`) or from one file (`path`),
+    de-duplicated on id_field (EPSG:4326)."""
     key = (name, tuple(sorted(classes)))
     if key not in ctx.cache:
         ds = ctx.ds(name)
         where = f"{ds['class_field']} IN ({', '.join(repr(c) for c in classes)})"
         parts = []
-        for iso3, p in ds["paths"].items():
+        for iso3, p in (ds["paths"] if "paths" in ds else {"": ds["path"]}).items():
             g = pyogrio.read_dataframe(_path(p), columns=[ds["id_field"], ds["class_field"]], where=where, use_arrow=True)
             g["extract"] = iso3
             parts.append(g)
@@ -344,7 +345,8 @@ def ratio_of_two_variables(layer: dict, ctx: Ctx) -> pd.Series:
 def vector_length_by_class(layer: dict, ctx: Ctx) -> pd.Series:
     """km of lines of the given classes inside each district (lines cut at district borders), equal-area CRS."""
     i = layer["inputs"]
-    r = roads(ctx, i["dataset"], i["classes"]).to_crs(cfg.CRS_AREA)
+    r = roads(ctx, i["dataset"], i["classes"])
+    r = r[r.geom_type.isin(["LineString", "MultiLineString"])].to_crs(cfg.CRS_AREA)   # drops stray polygons (power)
     polys = ctx.base[["adm2_code", "geometry"]].to_crs(cfg.CRS_AREA)
     pairs = gpd.sjoin(r[["fclass", "geometry"]], polys, predicate="intersects", how="inner")
     line = pairs.geometry.values
@@ -387,6 +389,18 @@ def nearest_point_distance(layer: dict, ctx: Ctx) -> pd.Series:
     return out
 
 
+def nearest_class_distance(layer: dict, ctx: Ctx) -> pd.Series:
+    """km from each district to the nearest feature of the given classes (0 if the feature is inside it)."""
+    i = layer["inputs"]
+    p = roads(ctx, i["dataset"], i["classes"]).to_crs(cfg.CRS_DISTANCE)[["geometry"]]
+    d = ctx.base[["adm2_code", "geometry"]].to_crs(cfg.CRS_DISTANCE)
+    j = gpd.sjoin_nearest(d, p, distance_col="m")
+    out = (j.groupby("adm2_code").m.min() / 1000).reindex(ctx.base.adm2_code).rename(layer["id"])
+    ctx.log(f"  {layer['id']}: {len(p):,} features of classes {i['classes']}; 0 km for {int((out == 0).sum())} districts, "
+            f"median {out.median():.0f} km, max {out.max():.0f} km")
+    return out
+
+
 def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
     i = layer["inputs"]
     ds = ctx.ds(i["dataset"])
@@ -423,7 +437,7 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
 
 
 BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, ratio_of_two_variables, vector_length_by_class,
-                                         point_count, nearest_point_distance, vector_overlay)}
+                                         point_count, nearest_point_distance, nearest_class_distance, vector_overlay)}
 assert set(BUILDER_FUNCS) == set(L.BUILDERS)
 
 

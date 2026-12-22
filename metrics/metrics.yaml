@@ -57,6 +57,7 @@ fragments:                                  # reusable SQL, written {{name}} ins
   d_road_km_major: COALESCE((SELECT v.road_km_major FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   d_road_km_all: COALESCE((SELECT v.road_km_all FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   d_mines: COALESCE((SELECT v.mines_count_usgs2021 FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  d_grid_km_transmission: COALESCE((SELECT v.grid_km_transmission FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   # corridor funding allocated to district d by the activities that pass the ACTIVITY filters ({{activity_filter}})
   d_funding: >-
     COALESCE((SELECT SUM(l.funding_alloc_usd) FROM link_activity_adm2 l JOIN dim_activity a ON a.activity_id = l.activity_id
@@ -267,6 +268,23 @@ metrics:
     note: >-
       OSM vehicle road classes (layers.yaml vehicle_roads) inside the selected districts. Place filters select
       districts; activity filters do not change it.
+
+  grid_km_transmission_within_radius:
+    label: Transmission lines, districts touching the zone (km)
+    grain: district
+    params: *region_params
+    requires:
+      - *region_dist_require
+      - table: adm2_layers
+        column: grid_km_transmission
+        message: needs adm2_layers (scripts/build_layers.py, then the bundle).
+    checks: *region_checks
+    sql: SUM(CASE WHEN {{in_region}} THEN {{d_grid_km_transmission}} ELSE 0 END)
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers[grid_km_transmission] ), Districts )"
+    format: integer
+    note: >-
+      OSM power lines (Overture release 2026-11-18.0) inside the selected districts. OSM grid coverage is incomplete,
+      especially in DRC and Angola: a lower bound. Place filters select districts; activity filters do not change it.
 
   mines_within_radius:
     label: Mines and quarries, districts touching the zone (USGS, 2018)

@@ -10,7 +10,7 @@
 #   id               column name in adm2_layers (district_variable) or overlay_<id>.geojson (overlay)
 #   kind             district_variable | overlay
 #   builder          raster_zonal_sum | ratio_of_two_variables | vector_length_by_class | point_count |
-#                    nearest_point_distance | vector_overlay
+#                    nearest_point_distance | nearest_class_distance | vector_overlay
 #   units, format    format: integer | decimal1 | decimal2 | usd | percent
 #   scale            linear | log   (colour scale on the map)
 #   publishable      false -> written to data/staging/ only, shown only with LOCOMOTIV_SHOW_DRAFT=1, with a draft badge
@@ -26,7 +26,7 @@
 #                    same id, name, type and lat/lon (6 dp) become one point with the commodities joined by ", ";
 #                    source_id = id + "-" + sha1(name|lat|lon|type)[:8], which must be unique.
 
-builders: [raster_zonal_sum, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, vector_overlay]
+builders: [raster_zonal_sum, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, nearest_class_distance, vector_overlay]
 
 road_classes:
   major: &major_roads [motorway, motorway_link, trunk, trunk_link, primary, primary_link, secondary, secondary_link]
@@ -76,6 +76,16 @@ datasets:                   # inputs; paths relative to the repo root
         brine: other
     licence: "Public domain (U.S. Government work); the usgs.gov data page marks it CC0 1.0 (https://www.usgs.gov/data/compilation-geospatial-data-gis-mineral-industries-and-related-infrastructure-africa)"
     licence_files: []
+  power_lines:                  # Overture base/infrastructure, power = line (OSM-derived); one file, one layer
+    type: vector_single
+    path: data/geospatial/power/overture_2026-11-18.0/power_lines.gpkg
+    class_field: class          # power_line (transmission), minor_line (distribution)
+    id_field: id
+  power_substations:
+    type: vector_single
+    path: data/geospatial/power/overture_2026-11-18.0/power_substations.gpkg
+    class_field: class          # substation
+    id_field: id
 # Exact totals inside each railway buffer (data/processed/rail_buffers[_existing].parquet, every radius of
 # config.RAIL_BUFFER_KM), for these district variables. Each district is clipped to the buffer: raster cells
 # counted when their centre is inside the piece (as for the district totals); road lines cut at the buffer edge.
@@ -252,4 +262,77 @@ layers:
       class: Class
       LocOpStat: Status
       OperateNam: Operator
+
+  # ---------------------------------------------------------------- electricity grid (Overture, OSM-derived)
+  - id: grid_km_transmission
+    label: Transmission lines (km)
+    kind: district_variable
+    tooltip: true
+    builder: vector_length_by_class
+    inputs: {dataset: power_lines, classes: [power_line]}
+    units: km
+    format: integer
+    scale: log
+    description: >-
+      Length of high-voltage transmission lines (OSM power=line, as carried by Overture) inside the district.
+      OSM coverage of the grid is incomplete, especially in DRC and Angola: read as a lower bound.
+    licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
+    attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
+    vintage: "Overture release 2026-11-18.0"
+    default_visible: false
+    publishable: true
+
+  - id: grid_km_distribution
+    label: Distribution lines (km)
+    kind: district_variable
+    builder: vector_length_by_class
+    inputs: {dataset: power_lines, classes: [minor_line]}
+    units: km
+    format: integer
+    scale: log
+    description: >-
+      Length of minor (distribution) power lines (OSM power=minor_line, as carried by Overture) inside the district.
+      OSM coverage is incomplete, especially in DRC and Angola: read as a lower bound.
+    licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
+    attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
+    vintage: "Overture release 2026-11-18.0"
+    default_visible: false
+    publishable: true
+
+  - id: nearest_substation_km
+    label: Distance to nearest substation (km)
+    kind: district_variable
+    tooltip: true
+    builder: nearest_class_distance
+    inputs: {dataset: power_substations, classes: [substation]}
+    units: km
+    format: decimal1
+    scale: linear
+    description: >-
+      Distance from the district to the nearest mapped substation (0 if one lies inside the district). Based on
+      OSM substations as carried by Overture; coverage is incomplete, especially in DRC and Angola.
+    licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
+    attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
+    vintage: "Overture release 2026-11-18.0"
+    default_visible: false
+    publishable: true
+
+  - id: grid_transmission_lines
+    label: Transmission lines (within 300 km of the corridor railway)
+    kind: overlay
+    builder: vector_overlay
+    inputs: {dataset: power_lines, classes: [power_line], clip_rail_buffer_km: 300, clip_network: corridor,
+             max_mb: 5, simplify_m: [50, 100, 200, 400, 800], keep_fields: [fclass]}
+    units: "-"
+    format: integer
+    scale: linear
+    description: >-
+      High-voltage transmission lines (OSM, via Overture release 2026-11-18.0) clipped to 300 km around the
+      corridor railway, simplified for display. OSM coverage is incomplete; not an official grid map.
+    licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
+    attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
+    vintage: "Overture release 2026-11-18.0"
+    default_visible: false
+    publishable: true
+    style: {line_color: [200, 60, 20, 200], line_width_px: 1.5}
 

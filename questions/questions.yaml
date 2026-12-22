@@ -614,6 +614,24 @@ questions:
       - touching_districts
       - "USGS compilation, reference year 2018 (Zambia 2017); not a current mining register."
 
+  - id: q_grid_near_rail
+    theme: mining_energy
+    question: How many km of transmission lines are near the railway?
+    variants:
+      - Transmission grid within 100 km of the Lobito Corridor
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [grid_km_transmission_within_radius]
+      by: []
+      params: {radius_km: "{radius_km}"}
+      view: kpi
+      template: "{grid_km_transmission_within_radius} km of transmission lines are in districts touching the {radius_km} km zone (OpenStreetMap via Overture, 2026-11-18.0)."
+    user_filters: places
+    caveats:
+      - touching_districts
+      - "OSM grid coverage is incomplete, especially in DRC and Angola: a lower bound."
+
   - id: q_mining_districts_grid
     theme: mining_energy
     question: Which mining districts have little transmission grid or are far from a substation?
@@ -621,7 +639,8 @@ questions:
       - Mines without power
     status: needs_layer
     needs:
-      layers: [mines_count_usgs2021, grid_km_transmission, nearest_substation_km]
+      layers: [mine_nearest_substation_km]   # not built: per-mine distance to the nearest substation
+      built: [mines_count_usgs2021 (district), grid_km_transmission (district), nearest_substation_km (district)]
 
   - id: q_energy_in_mining_districts
     theme: mining_energy
