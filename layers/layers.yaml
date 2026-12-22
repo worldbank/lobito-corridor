@@ -275,18 +275,39 @@ layers:
 
   # ---------------------------------------------------------------- electricity grid (Overture, OSM-derived)
   - id: grid_km_transmission
-    label: Transmission lines (km)
+    label: High-voltage lines (>= 66 kV, OSM)
     kind: district_variable
     palette: YlGn
     tooltip: true
     builder: vector_length_by_class
-    inputs: {dataset: power_lines, classes: [power_line]}
+    inputs: {dataset: power_lines, classes: [power_line, minor_line], voltage_field: voltage_v, min_voltage: 66000}
     units: km
     format: integer
     scale: log
     description: >-
-      Length of high-voltage transmission lines (OSM power=line, as carried by Overture) inside the district.
-      OSM coverage of the grid is incomplete, especially in DRC and Angola: read as a lower bound.
+      Length of high-voltage lines (voltage >= 66 kV; OSM power=line and power=minor_line, as carried by Overture)
+      inside the district. Lines with no voltage tag are excluded here and reported in grid_km_unknown_voltage.
+      Parallel circuits may be counted twice. OSM coverage of the grid is incomplete, especially in DRC and
+      Angola: read as a lower bound.
+    licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
+    attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
+    vintage: "Overture release 2026-11-18.0"
+    default_visible: false
+    publishable: true
+
+  - id: grid_km_unknown_voltage
+    label: Lines with no voltage tag (km, OSM)
+    kind: district_variable
+    palette: YlGn
+    builder: vector_length_by_class
+    inputs: {dataset: power_lines, classes: [power_line, minor_line], voltage_field: voltage_v, unknown_voltage: true}
+    units: km
+    format: integer
+    scale: log
+    description: >-
+      Length of power lines (OSM power=line and power=minor_line, as carried by Overture) inside the district
+      whose voltage is not tagged. Not included in grid_km_transmission; shown so the gap is visible. Parallel
+      circuits may be counted twice. OSM coverage is incomplete, especially in DRC and Angola.
     licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
     attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
     vintage: "Overture release 2026-11-18.0"
@@ -309,7 +330,7 @@ layers:
     attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
     vintage: "Overture release 2026-11-18.0"
     default_visible: false
-    publishable: true
+    publishable: false
 
   - id: nearest_substation_km
     label: Distance to nearest substation (km)
@@ -331,17 +352,19 @@ layers:
     publishable: true
 
   - id: grid_transmission_lines
-    label: Transmission lines (within 300 km of the corridor railway)
+    label: High-voltage lines (>= 66 kV, within 300 km of the corridor railway)
     kind: overlay
     builder: vector_overlay
-    inputs: {dataset: power_lines, classes: [power_line], clip_rail_buffer_km: 300, clip_network: corridor,
+    inputs: {dataset: power_lines, classes: [power_line, minor_line], voltage_field: voltage_v, min_voltage: 66000,
+             clip_rail_buffer_km: 300, clip_network: corridor,
              max_mb: 5, simplify_m: [50, 100, 200, 400, 800], keep_fields: [fclass]}
     units: "-"
     format: integer
     scale: linear
     description: >-
-      High-voltage transmission lines (OSM, via Overture release 2026-11-18.0) clipped to 300 km around the
-      corridor railway, simplified for display. OSM coverage is incomplete; not an official grid map.
+      High-voltage lines (voltage >= 66 kV; OSM, via Overture release 2026-11-18.0) clipped to 300 km around the
+      corridor railway, simplified for display. Lines with no voltage tag are not shown. OSM coverage is
+      incomplete; not an official grid map.
     licence: "ODbL 1.0 (OpenStreetMap-derived, via Overture Maps)"
     attribution: "© OpenStreetMap contributors (ODbL); Overture Maps Foundation"
     vintage: "Overture release 2026-11-18.0"

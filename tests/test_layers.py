@@ -1,6 +1,7 @@
 """Layer registry (layers/layers.yaml): schema, every entry resolves to data, the app loads every layer,
 drafts stay out of data/public/, and no public file contains an e-mail address."""
 from __future__ import annotations
+import html
 import importlib.util, json, re, shutil, tempfile
 from pathlib import Path
 
@@ -120,6 +121,27 @@ def test_vector_single_dataset_validated():
     assert any("class_field" in e for e in L.validate(bad))
 
 
+def test_voltage_rules_select_lines(tmp_path):
+    import geopandas as gpd
+    from shapely.geometry import LineString, box
+    from locomotiv.layer_build import Ctx, vector_length_by_class
+    lines = gpd.GeoDataFrame(
+        {"id": ["a", "b", "c", "d"], "class": ["power_line", "power_line", "power_line", "minor_line"],
+         "voltage_v": [220000.0, 33000.0, None, 66000.0]},
+        geometry=[LineString([(0.1, 0.5), (0.9, 0.5)]), LineString([(0.1, 0.2), (0.9, 0.2)]),
+                  LineString([(0.1, 0.8), (0.9, 0.8)]), LineString([(0.1, 0.35), (0.9, 0.35)])], crs=4326)
+    path = tmp_path / "lines.gpkg"
+    lines.to_file(path, driver="GPKG")
+    reg = {"datasets": {"lines": {"type": "vector_single", "path": str(path), "id_field": "id", "class_field": "class"}}}
+    ctx = Ctx(reg=reg, base=gpd.GeoDataFrame({"adm2_code": ["X1"]}, geometry=[box(0, 0, 1, 1)], crs=4326))
+    inputs = {"dataset": "lines", "classes": ["power_line", "minor_line"], "voltage_field": "voltage_v"}
+    high = vector_length_by_class({"id": "hv", "inputs": {**inputs, "min_voltage": 66000}}, ctx)["X1"]
+    unknown = vector_length_by_class({"id": "unk", "inputs": {**inputs, "unknown_voltage": True}}, ctx)["X1"]
+    one_line_km = 0.8 * 111.3                                   # 0.8 degrees of longitude, approximately
+    assert high == pytest.approx(2 * one_line_km, rel=0.02)     # 220 kV and 66 kV kept; 33 kV dropped
+    assert unknown == pytest.approx(one_line_km, rel=0.02)      # only the untagged line
+
+
 def test_facilities_key_validated():
     import copy
     bad = copy.deepcopy(REG)
@@ -146,7 +168,8 @@ def test_facility_merge_gives_unique_stable_ids():
                          geometry=gpd.points_from_xy(df["lon"], df["lat"]), crs=4326)
     out = collapse_facilities(g, ds, log=lambda *_: None)
     assert len(out) == 4                                           # 6 rows: 1 exact duplicate, 1 merge
-    assert out["source_id"].is_unique                              # same site, two types: two ids    assert set(out["DsgAttr02"]) == {"Copper, Cobalt", "Copper", "Zinc"}
+    assert out["source_id"].is_unique                              # same site, two types: two ids
+    assert set(out["DsgAttr02"]) == {"Copper, Cobalt", "Copper", "Zinc"}
     shuffled = collapse_facilities(g.sample(frac=1, random_state=1).reset_index(drop=True), ds, log=lambda *_: None)
     assert sorted(shuffled["source_id"]) == sorted(out["source_id"])
 
@@ -250,7 +273,7 @@ def test_app_loads_every_layer(monkeypatch, draft):
         elif v != "funding":
             layer = L.by_id(REG)[v]
             assert layer["units"] in legend and layer["vintage"] in legend and f"{layer['scale']} colour scale" in legend
-            assert layer["label"] in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
+            assert html.escape(layer["label"]) in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
 
 
 def test_app_hides_drafts_without_env(monkeypatch):

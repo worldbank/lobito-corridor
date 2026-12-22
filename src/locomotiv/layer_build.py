@@ -43,16 +43,17 @@ def _path(p: str) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------ datasets
-def roads(ctx: Ctx, name: str, classes: list[str]) -> gpd.GeoDataFrame:
+def roads(ctx: Ctx, name: str, classes: list[str], extra: list[str] = ()) -> gpd.GeoDataFrame:
     """Features of the given classes from all country extracts (`paths`) or from one file (`path`),
-    de-duplicated on id_field (EPSG:4326)."""
-    key = (name, tuple(sorted(classes)))
+    de-duplicated on id_field (EPSG:4326). `extra` are further attribute columns to keep."""
+    key = (name, tuple(sorted(classes)), tuple(extra))
     if key not in ctx.cache:
         ds = ctx.ds(name)
         where = f"{ds['class_field']} IN ({', '.join(repr(c) for c in classes)})"
         parts = []
         for iso3, p in (ds["paths"] if "paths" in ds else {"": ds["path"]}).items():
-            g = pyogrio.read_dataframe(_path(p), columns=[ds["id_field"], ds["class_field"]], where=where, use_arrow=True)
+            g = pyogrio.read_dataframe(_path(p), columns=[ds["id_field"], ds["class_field"], *extra], where=where,
+                                       use_arrow=True)
             g["extract"] = iso3
             parts.append(g)
         g = pd.concat(parts, ignore_index=True)
@@ -342,10 +343,26 @@ def ratio_of_two_variables(layer: dict, ctx: Ctx) -> pd.Series:
     return out
 
 
+def _voltage_extra(i: dict) -> list[str]:
+    """Extra attribute columns a line builder needs for its voltage rule."""
+    return [i["voltage_field"]] if "voltage_field" in i else []
+
+
+def _voltage_filter(r: gpd.GeoDataFrame, i: dict) -> gpd.GeoDataFrame:
+    """Optional voltage selection for line datasets (volts): `min_voltage` keeps lines at or above it,
+    `unknown_voltage: true` keeps lines with no voltage. Both need `voltage_field`."""
+    if "min_voltage" not in i and not i.get("unknown_voltage"):
+        return r
+    if "voltage_field" not in i:
+        raise ValueError("min_voltage / unknown_voltage need voltage_field")
+    v = r[i["voltage_field"]]
+    return r[v.isna() if i.get("unknown_voltage") else v >= i["min_voltage"]]
+
+
 def vector_length_by_class(layer: dict, ctx: Ctx) -> pd.Series:
     """km of lines of the given classes inside each district (lines cut at district borders), equal-area CRS."""
     i = layer["inputs"]
-    r = roads(ctx, i["dataset"], i["classes"])
+    r = _voltage_filter(roads(ctx, i["dataset"], i["classes"], _voltage_extra(i)), i)
     r = r[r.geom_type.isin(["LineString", "MultiLineString"])].to_crs(cfg.CRS_AREA)   # drops stray polygons (power)
     polys = ctx.base[["adm2_code", "geometry"]].to_crs(cfg.CRS_AREA)
     pairs = gpd.sjoin(r[["fclass", "geometry"]], polys, predicate="intersects", how="inner")
@@ -360,7 +377,10 @@ def vector_length_by_class(layer: dict, ctx: Ctx) -> pd.Series:
     out = pairs.groupby("adm2_code").km.sum().reindex(ctx.base.adm2_code).fillna(0.0).rename(layer["id"])
     total_in = float(r.length.sum() / 1000)
     by_class = pairs.groupby("fclass").km.sum().sort_values(ascending=False)
-    ctx.log(f"  {layer['id']}: field 'fclass', classes {i['classes']}; {len(r):,} lines, {total_in:,.0f} km in the extracts, "
+    ctx.log(f"  {layer['id']}: field 'fclass', classes {i['classes']}"
+            + (f", voltage >= {i['min_voltage']} V" if "min_voltage" in i else "")
+            + (", voltage unknown only" if i.get("unknown_voltage") else "")
+            + f"; {len(r):,} lines, {total_in:,.0f} km in the extracts, "
             f"{out.sum():,.0f} km inside the districts ({int(cut.sum()):,} line-district pieces cut at borders)")
     ctx.log("     km by class inside districts: " + ", ".join(f"{k} {v:,.0f}" for k, v in by_class.items()))
     return out
@@ -411,7 +431,7 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
                 g[c] = g[c].where(g[c].notna(), None)
         ctx.log(f"  {layer['id']}: {len(g)} points ({g.source.value_counts().to_dict()})")
         return g
-    r = roads(ctx, i["dataset"], i["classes"])
+    r = _voltage_filter(roads(ctx, i["dataset"], i["classes"], _voltage_extra(i)), i)
     buf = gpd.read_parquet(cfg.RAIL_BUFFERS if i.get("clip_network", "corridor") == "corridor" else cfg.RAIL_BUFFERS_EXISTING)
     zone = buf[buf.radius_km == i["clip_rail_buffer_km"]].to_crs(4326)
     clipped = gpd.clip(r[["fclass", "geometry"]], zone).explode(ignore_index=True)

@@ -630,7 +630,7 @@ questions:
     user_filters: places
     caveats:
       - touching_districts
-      - "OSM grid coverage is incomplete, especially in DRC and Angola: a lower bound."
+      - "Lines at 66 kV and above with a voltage tag only (OSM via Overture); untagged lines are excluded. OSM grid coverage is incomplete, especially in DRC and Angola: a lower bound."
 
   - id: q_mining_districts_grid
     theme: mining_energy
