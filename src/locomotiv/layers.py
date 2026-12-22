@@ -42,6 +42,12 @@ def load_registry(path: Path = cfg.LAYERS_SPEC) -> dict:
     return reg
 
 
+def _is_colour(c) -> bool:
+    """[r, g, b] or [r, g, b, a] with integer values 0-255."""
+    return (isinstance(c, list) and len(c) in (3, 4)
+            and all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 255 for v in c))
+
+
 def validate(reg: dict) -> list[str]:
     """Schema check: required keys, fixed builder list, kinds, scales, formats, unique ids, known datasets."""
     errs, seen = [], set()
@@ -84,6 +90,23 @@ def validate(reg: dict) -> list[str]:
         if "draw_above_rail" in (l.get("style") or {}) and (l["kind"] != "overlay"
                                                              or not isinstance(l["style"]["draw_above_rail"], bool)):
             errs.append(f"{lid}: style.draw_above_rail must be true or false on an overlay")
+        st = l.get("style") or {}
+        point_keys = {"point_line_color", "point_line_width_px", "color_by"} & set(st)
+        if point_keys and (l["kind"] != "overlay" or "point_color" not in st):
+            errs.append(f"{lid}: {sorted(point_keys)} need an overlay with style.point_color")
+        if "point_line_color" in st and not _is_colour(st["point_line_color"]):
+            errs.append(f"{lid}: style.point_line_color must be [r, g, b] or [r, g, b, a] with values 0-255")
+        if "point_line_width_px" in st and not (isinstance(st["point_line_width_px"], (int, float))
+                                                 and not isinstance(st["point_line_width_px"], bool)
+                                                 and st["point_line_width_px"] > 0):
+            errs.append(f"{lid}: style.point_line_width_px must be a positive number")
+        if "color_by" in st:
+            cb = st["color_by"]
+            ok = (isinstance(cb, dict) and isinstance(cb.get("field"), str) and isinstance(cb.get("colors"), dict)
+                  and _is_colour(cb.get("default")) and all(_is_colour(c) for c in cb["colors"].values()))
+            if not ok:
+                errs.append(f"{lid}: style.color_by needs field (text), colors (value -> colour) and default; "
+                            "each colour [r, g, b] or [r, g, b, a] with values 0-255")
     for name, ds in datasets.items():
         if "keep_outside" in ds and (ds.get("type") != "points_vector" or not isinstance(ds["keep_outside"], bool)):
             errs.append(f"dataset {name}: keep_outside must be true or false on a points_vector dataset")

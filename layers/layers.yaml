@@ -18,6 +18,9 @@
 #                    app/streamlit_app.py (PALETTES); the gap ratio always uses RdBu.
 #   publishable      false -> written to data/staging/ only, shown only with LOCOMOTIV_SHOW_DRAFT=1, with a draft badge
 #   style            overlays only: line_color / line_width_px or point_color / point_radius_px
+#                    Optional on point overlays: point_line_color [r,g,b,a] and point_line_width_px (outline);
+#                    color_by: {field, colors: {value: [r,g,b,a]}, default: [r,g,b,a]} fills each point by a
+#                    property (e.g. Status), falling back to default for unlisted values.
 #   layer            optional, datasets of type points_vector only: the layer name inside a multi-layer
 #                    file (GeoPackage / geodatabase), passed to pyogrio. Omit it for single-layer files.
 #   tooltip          optional, district_variable only (default false): show the value in every district's
@@ -319,7 +322,14 @@ layers:
     vintage: "file received 2026-12-13"
     default_visible: true
     publishable: true
-    style: {point_color: [30, 30, 30, 230], point_radius_px: 5, draw_above_rail: true}
+    style:
+      point_color: [255, 255, 255, 255]
+      point_line_color: [20, 20, 20, 255]
+      point_line_width_px: 1.5
+      point_radius_px: 5
+      draw_above_rail: true
+      color_by: {field: Status, colors: {Existing: [255, 255, 255, 255], Proposed: [230, 120, 0, 255]},
+                 default: [255, 255, 255, 255]}
     tooltip_fields:
       Status: Status
 

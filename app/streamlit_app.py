@@ -411,6 +411,7 @@ def overlay_layer(layer: dict) -> pdk.Layer:
     gj = geojson(overlay_path(layer).name, overlay_path(layer).parent)
     if "point_radius_px" in st_:
         labels = layer.get("tooltip_fields")
+        cb = st_.get("color_by")                 # optional per-feature fill, looked up by a property value
         feats = []
         for f in gj["features"]:
             pr = f["properties"]
@@ -422,12 +423,20 @@ def overlay_layer(layer: dict) -> pdk.Layer:
                 rows = [(k, v) for k, v in pr.items() if k not in ("name", "licence", "geometry")]
             tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in rows
                     if pd.notna(v) and v not in ("", "None", "nan")]
-            feats.append({**f, "properties": {"tip": "<br>".join(tip)}})
+            props = {"tip": "<br>".join(tip)}
+            if cb:
+                props["fill"] = cb["colors"].get(str(pr.get(cb["field"])), cb["default"])
+            feats.append({**f, "properties": props})
+        w = st_.get("point_line_width_px", 1)
+        outline = ({"stroked": True, "get_line_color": st_["point_line_color"], "get_line_width": w}
+                   if "point_line_color" in st_ else {"stroked": False, "get_line_width": 1})
         return pdk.Layer("GeoJsonLayer", fc(feats), id=f"overlay_{layer['id']}", pickable=True, filled=True,
-                         stroked=False, point_type=pdk.types.String("circle"), get_fill_color=st_["point_color"],
+                         point_type=pdk.types.String("circle"),
+                         get_fill_color="properties.fill" if cb else st_["point_color"],
                          get_point_radius=st_["point_radius_px"], point_radius_units=PIXELS,
                          point_radius_min_pixels=2, point_radius_max_pixels=8, **LINE_STYLE,
-                         get_line_width=1, line_width_min_pixels=1, line_width_max_pixels=1)
+                         line_width_min_pixels=w if "point_line_color" in st_ else 1,
+                         line_width_max_pixels=w if "point_line_color" in st_ else 1, **outline)
     w = st_.get("line_width_px", 1)
     return pdk.Layer("GeoJsonLayer", gj, id=f"overlay_{layer['id']}", pickable=False, filled=False, stroked=True,
                      get_line_color=st_.get("line_color", [90, 90, 90, 200]), get_line_width=w,

@@ -91,6 +91,18 @@ def test_station_flags_validated():
     assert any("draw_above_rail" in e for e in L.validate(bad))
 
 
+def test_station_symbol_style_validated():
+    import copy
+    def station_style(reg):
+        return next(l for l in reg["layers"] if l["id"] == "rail_stations")["style"]
+    bad = copy.deepcopy(REG)
+    station_style(bad)["point_line_color"] = [300, 0, 0]                 # channel out of range
+    assert any("point_line_color" in e for e in L.validate(bad))
+    bad = copy.deepcopy(REG)
+    station_style(bad)["color_by"] = {"field": "Status", "colors": {"Proposed": [230, 120, 0, 255]}}  # no default
+    assert any("color_by" in e for e in L.validate(bad))
+
+
 def test_station_overlay_ids_unique_and_kept_outside_districts():
     gj = json.loads((cfg.PUBLIC_DIR / "overlay_rail_stations.geojson").read_text(encoding="utf-8"))
     props = [f["properties"] for f in gj["features"]]

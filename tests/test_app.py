@@ -99,6 +99,18 @@ def test_mine_points_have_friendly_tooltip_and_sit_above_districts():
     assert "Class:" in tip or "Commodity:" in tip
 
 
+def test_station_symbols_stroked_and_coloured_by_status():
+    at = run("Map")
+    layer = next(l for l in _deck_layers(at) if l["id"] == "overlay_rail_stations")
+    assert layer["stroked"] is True and layer["getLineColor"] == [20, 20, 20, 255]
+    fill = {}
+    for f in layer["data"]["features"]:
+        for status in ("Existing", "Proposed"):
+            if f"Status: {status}" in f["properties"]["tip"]:
+                fill.setdefault(status, f["properties"]["fill"])
+    assert fill == {"Existing": [255, 255, 255, 255], "Proposed": [230, 120, 0, 255]}
+
+
 def test_station_overlay_draws_above_rail_with_name_tooltip():
     at = run("Map")
     layers = _deck_layers(at)
