@@ -88,13 +88,47 @@ crop = endpoints ± 20 km. Results in `data/processed/grufs_validation/mwi_our_v
 - The 30 m overshoot comes from resampling the native ~27.6 m grid to UTM 30 m with nearest sampling. This breaks thin road cells.
   Bilinear is much worse (pair 1679-1694: 14.1 min vs 7.1 authors; pair 1657-1818: 6539 min vs 117.5).
 - `min` at 50–100 m matches the authors best.
-- Worst pair at 30 m: 1657-1818 (1883 min vs 117.5 min). At 100 m min it is 339 min. The cause is not yet known.
-  Candidates are the authors' unsnapped endpoints, an off-road endpoint, or a road gap. This is an open item.
+- Worst pair at 30 m: 1657-1818 (1883 min vs 117.5 min). See section 8 for its cause.
 
 ## 6. Notebook defaults (`notebooks/travel_time_test_malawi.ipynb`)
 
 - `GRUFS_SCALE = 1e-7`, citing `README.txt:313/317`.
-- `RESAMPLING = Resampling.min`, with a note that q1 broke roads (86 gaps, Lilongwe–Blantyre).
+- `Resampling.min` for GRUFS (the q1 note is in Section 3). MAP is kept on its native grid, sampled with `Resampling.nearest`.
+- `grep_docs` pattern includes `resampl|aggregat`.
+- The `-2` notebook was consolidated into this file (outputs cleared).
+
+## 8. Follow-up: outlier, 50 m test, Lilongwe–Blantyre
+
+**Outlier 1657-1818** (100 m/min, min resampling; authors 117.5 min; straight line 61.9 km):
+
+| Crop buffer | Our minutes | Path km |
+|---|---|---|
+| 20 km | 338.7 | 82.9 |
+| 50 km | 103.5 | 152.6 |
+| 100 km | 102.6 | 153.1 |
+
+- **Cause: crop buffer.** At 20 km the cropped raster loses the fast road route, so the path detours off-road.
+  At 50 km or more the road route is kept.
+- Ruled out: nodata and water. There are 0 nodata cells on the authors' straight line (2,846 samples) and 0 nodata
+  cells in a 1 km corridor around our path. Snap distance is 0 m at both ends for every buffer.
+
+**Bias with the 50 km buffer (all 20 Malawi pairs, versus the authors):**
+
+| Resolution | Median diff | Max diff | Min diff |
+|---|---|---|---|
+| 100 m/min (min) | −11.7% | +0.3% | −33.6% |
+| 50 m/min (min) | −6.6% | +0.6% | −32.3% |
+
+- Use a crop buffer of at least 50 km. The 20 km buffer in Section 5 overstates the error.
+- At 100 m, our method gives fewer minutes than the authors for 19 of 20 pairs. The exception is 1656-1816 → 1842 (+0.3%).
+  50 m is closer to the authors than 100 m. Largest gap: 1634-1868 → 1921 (−33.6% at 100 m).
+- Results: `data/processed/grufs_validation/mwi_our_vs_authors_buf50.csv` (derived, not committed).
+
+**Lilongwe → Blantyre** (`min` resampling, 100 m):
+
+- GRUFS: 195 min, path 320 km, median speed 100 km/h, 0.0 km off-road, 0 gaps.
+- MAP: 228 min (path 310 km).
+- The q1 gap result (86 gaps, 11 km walked) was not rerun here. The `min` path has no gaps.
 
 ## 7. Recommendations
 
@@ -111,7 +145,6 @@ crop = endpoints ± 20 km. Results in `data/processed/grufs_validation/mwi_our_v
 
 ## Open items
 
-- Cause of the 1657-1818 outlier.
 - Whether production applies the same default (105 km/h) for Malawi motorways, which have no row in the lookup table.
 - Whether `Joined_Country_Roads.csv` (used by production) joins to the shipped `Country_Roads_OIDkey.csv` on the same key.
 - Actual nodata value, and whether nodata covers water (production uses a penalty value for water).
