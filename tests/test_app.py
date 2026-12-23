@@ -69,11 +69,12 @@ def _deck_layers(at):
 
 def test_colour_is_radio_not_selectbox():
     at = run("Map")
-    assert not any(s.key == "l_colour_corridor" for s in at.sidebar.selectbox)
-    radio = at.sidebar.radio(key="l_colour_corridor")
+    assert not any(s.key == "l_colour" for s in at.sidebar.selectbox)
+    radio = at.sidebar.radio(key="l_colour")
     dvars = corridor_scenario(L.layers(REG, "district_variable", publishable=True))
     assert len(radio.options) == 2 + len(dvars)
     assert "Allocated corridor funding" in radio.options and "Funding gap ratio" in radio.options
+    assert radio.options[2] == L.by_id(REG)["pop_share_lcstation_2h_with_proposed"]["label"]   # first travel option
     radio.set_value("population")
     at.run()
     assert not at.exception
@@ -81,7 +82,19 @@ def test_colour_is_radio_not_selectbox():
     assert any(s.value == "Overlays" for s in at.sidebar.subheader)
 
 
-def test_district_tooltip_has_key_numbers():
+def test_colour_choice_survives_railway_switch_and_travel_tooltip():
+    at = run("Map")
+    at.sidebar.radio(key="l_colour").set_value("tt_lcstation_min")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    at.radio(key="m_network").set_value("existing")
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert at.sidebar.radio(key="l_colour").value == "tt_lcstation_min"    # same base id, other scenario
+    districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
+    tips = [f["properties"]["tip"] for f in districts["data"]["features"]]
+    assert any("No corridor station reachable within the country" in t for t in tips)   # Cabinda
+    assert any(" days" in t for t in tips)                              # minutes over 1,440 shown in days
     at = run("Map")
     districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
     tip = next(f["properties"]["tip"] for f in districts["data"]["features"]
@@ -191,7 +204,7 @@ def test_map_region_kpis_match_metric_layer(filters, radius):
 def test_gap_ratio_scope_radio_and_ranked_table():
     at = run("Map")
     assert not any(r.key == "m_gap_scope" for r in at.sidebar.radio)      # only when the gap ratio is coloured
-    at.sidebar.radio(key="l_colour_corridor").set_value("gap_ratio")
+    at.sidebar.radio(key="l_colour").set_value("gap_ratio")
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     scope = at.sidebar.radio(key="m_gap_scope")

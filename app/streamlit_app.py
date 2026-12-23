@@ -570,6 +570,20 @@ def scenario_ok(layer: dict, network: str) -> bool:
     return scenario is None or scenario == ("existing" if network == "existing" else "with_proposed")
 
 
+def travel_first(dvars: list[dict]) -> list[dict]:
+    """Travel-time options first, with the 2 h population share at the top of them; other layers keep registry order."""
+    travel = [l for l in dvars if (l.get("inputs") or {}).get("dataset") == "travel_time_lcstation"]
+    travel.sort(key=lambda l: L.colour_key(l) != "pop_share_lcstation_2h")
+    return travel + [l for l in dvars if l not in travel]
+
+
+def unreachable(values: pd.DataFrame, layer: dict, code: str) -> bool:
+    """True when no corridor station can be reached from the district's population (within the country)."""
+    scen = (layer.get("inputs") or {}).get("scenario")
+    col = f"pop_share_lcstation_unreach_{scen}"
+    return scen is not None and col in values.columns and bool(values[col].get(code, 0) >= 1)
+
+
 def page_map():
     st.header("Map: corridor funding allocated to districts")
     c1, c2, c3 = st.columns([1, 1.3, 1.3])
@@ -593,17 +607,18 @@ def page_map():
     # ---- Layers (sidebar): every option comes from the registry
     reg = registry()
     values = layer_values()
-    dvars = [l for l in L.visible_layers(reg, "district_variable")
-             if l["id"] in values.columns and scenario_ok(l, network)]
+    dvars = travel_first([l for l in L.visible_layers(reg, "district_variable")
+                          if l["id"] in values.columns and scenario_ok(l, network)])
+    by_key = {L.colour_key(l): l for l in dvars}           # colour radio key -> this network's layer
     ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None]
     tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
     st.sidebar.subheader("Colour districts by")
-    # key depends on the railway network: travel-time layers differ by network, so a stored choice can be stale
-    colour_by = st.sidebar.radio("Colour districts by", ["funding", "gap_ratio"] + [l["id"] for l in dvars],
-                                 key=f"l_colour_{network}", label_visibility="collapsed",
+    # one key for both railway networks: a travel-time choice survives switching the railway radio
+    colour_by = st.sidebar.radio("Colour districts by", ["funding", "gap_ratio"] + list(by_key),
+                                 key="l_colour", label_visibility="collapsed",
                                  format_func=lambda k: "Allocated corridor funding" if k == "funding"
                                  else "Funding gap ratio" if k == "gap_ratio"
-                                 else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
+                                 else by_key[k]["label"] + tag(by_key[k]))
     st.sidebar.caption("Hover over a district to see its key numbers (population, density, mines, road length) "
                        "whichever variable is coloured.")
     gap_on = colour_by == "gap_ratio"
@@ -612,7 +627,7 @@ def page_map():
     st.sidebar.subheader("Overlays")
     shown_ovls = [l for l in ovls if st.sidebar.checkbox(l["label"] + tag(l), value=l["default_visible"],
                                                           key=f"l_ov_{l['id']}")]
-    var = None if colour_by in ("funding", "gap_ratio") else L.by_id(reg)[colour_by]
+    var = None if colour_by in ("funding", "gap_ratio") else by_key[colour_by]
     fill_text = ("allocated corridor funding (all districts, independent of the radius)" if colour_by == "funding"
                  else "funding gap ratio (indicative; compared within " + GAP_SCOPES[gap_scope] + ")" if gap_on
                  else f"{var['label']}{tag(var)} (all districts, independent of the radius)")
@@ -638,7 +653,7 @@ def page_map():
         scale = VarScale(series, var["scale"], var.get("palette", L.DEFAULT_PALETTE))
     feats, selected, gap_rows = [], [], []
     # Registry variables shown in every district tooltip, plus the coloured one (once, in bold)
-    tip_vars = [l for l in dvars if l.get("tooltip") or l["id"] == colour_by]
+    tip_vars = [l for l in dvars if l.get("tooltip") or L.colour_key(l) == colour_by]
     for f in base["features"]:
         p = f["properties"]
         code = p["adm2_code"]
@@ -650,10 +665,16 @@ def page_map():
         tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})"]
         for l in tip_vars:
             x = values[l["id"]].get(code)
-            shown = "no data" if x is None or pd.isna(x) else " ".join(
-                s for s in (fmt_value(x, l["format"]), html.escape(l["units"])) if s)
+            if unreachable(values, l, code):
+                shown = "No corridor station reachable within the country"
+            elif x is None or pd.isna(x):
+                shown = "no data"
+            elif l["units"] == "min" and x > 1440:
+                shown = f"{x / 1440:.1f} days"
+            else:
+                shown = " ".join(s for s in (fmt_value(x, l["format"]), html.escape(l["units"])) if s)
             text = f"{html.escape(l['label'])}{tag(l)}: {shown}"
-            tip.append(f"<b>{text}</b>" if l["id"] == colour_by else text)
+            tip.append(f"<b>{text}</b>" if L.colour_key(l) == colour_by else text)
         funding = f"Allocated corridor funding: {fmt_usd(v)}"
         tip.append(f"<b>{funding}</b>" if colour_by == "funding" else funding)
         tip += [f"Activities (by municipality named in KoBo): {n}", f"Distance to rail: {dist:.0f} km",

@@ -135,6 +135,12 @@ def by_id(reg: dict) -> dict[str, dict]:
     return {l["id"]: l for l in reg["layers"]}
 
 
+def colour_key(layer: dict) -> str:
+    """Colour-radio key: a travel-time layer's id without its railway-scenario suffix, so one choice serves both networks."""
+    scen = (layer.get("inputs") or {}).get("scenario")
+    return layer["id"][: -len(scen) - 1] if scen else layer["id"]
+
+
 def overlay_file(layer: dict) -> str:
     return f"overlay_{layer['id']}.geojson"
 

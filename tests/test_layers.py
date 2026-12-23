@@ -129,7 +129,7 @@ def test_app_palettes_match_registry():
 
 def test_population_legend_uses_orrd(monkeypatch):
     at = _map(monkeypatch, draft=False)
-    at.sidebar.radio(key="l_colour_corridor").set_value("population")
+    at.sidebar.radio(key="l_colour").set_value("population")
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     html = " ".join(m.value for m in at.markdown)
@@ -301,10 +301,10 @@ def _map(monkeypatch, draft: bool):
 @pytest.mark.parametrize("draft", [False, True])
 def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
-    values = ["funding", "gap_ratio"] + [l["id"] for l in corridor_scenario(L.visible_layers(REG, "district_variable", draft))]
-    assert len(at.sidebar.radio(key="l_colour_corridor").options) == len(values)
+    values = ["funding", "gap_ratio"] + [L.colour_key(l) for l in corridor_scenario(L.visible_layers(REG, "district_variable", draft))]
+    assert len(at.sidebar.radio(key="l_colour").options) == len(values)
     for v in values:
-        at.sidebar.radio(key="l_colour_corridor").set_value(v)
+        at.sidebar.radio(key="l_colour").set_value(v)
         for l in L.visible_layers(REG, "overlay", draft):
             at.sidebar.checkbox(key=f"l_ov_{l['id']}").check()
         at.run()
@@ -321,7 +321,8 @@ def test_app_loads_every_layer(monkeypatch, draft):
         if v == "gap_ratio":
             assert "Funding gap ratio" in legend and "indicative: equal split of funding over districts" in legend
         elif v != "funding":
-            layer = L.by_id(REG)[v]
+            layer = next(l for l in corridor_scenario(L.visible_layers(REG, "district_variable", draft))
+                         if L.colour_key(l) == v)
             assert layer["units"] in legend and layer["vintage"] in legend and f"{layer['scale']} colour scale" in legend
             assert html.escape(layer["label"]) in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
 
@@ -350,7 +351,7 @@ def test_app_shows_draft_badge_with_env(monkeypatch, tmp_path):
     try:
         at = _map(monkeypatch, draft=True)
         assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
-        at.sidebar.radio(key="l_colour_corridor").set_value("test_draft_var")
+        at.sidebar.radio(key="l_colour").set_value("test_draft_var")
         at.run()
         assert any(L.DRAFT_BADGE in e.value for e in at.error)          # badge on the map page too
         assert any(L.DRAFT_BADGE in m.value for m in at.markdown)       # and in the legend

@@ -452,7 +452,7 @@ layers:
     inputs: {dataset: travel_time_lcstation, scenario: existing, stat: mean_min}
     units: min
     format: integer
-    scale: linear
+    scale: log
     description: >-
       Population-weighted mean travel time (walking off-road, GRUFS mixed-mode friction, 100 m grid) from the
       district's people to the nearest existing Lobito Corridor station. Only reachable cells count. Modelled
@@ -473,7 +473,7 @@ layers:
     inputs: {dataset: travel_time_lcstation, scenario: with_proposed, stat: mean_min}
     units: min
     format: integer
-    scale: linear
+    scale: log
     description: >-
       As the existing-station layer, but the seeds also include the proposed stations. Shown with the
       "incl. proposed link" option. Modelled estimate, not an observed journey time. Modelled; GRUFS runs
