@@ -361,11 +361,10 @@ def travel_time_raster_zonal(layer: dict, ctx: Ctx) -> pd.Series:
         geoms = sub.to_crs(T.LAEA).geometry
         codes = features.rasterize(((g, k) for k, g in enumerate(geoms)), out_shape=shape, transform=transform,
                                    fill=-1, dtype="int32")
-        codes[tt == T.OUTSIDE] = -1
         st = T.district_stats(tt, pop, codes, len(sub))
         out.loc[sub.adm2_code.values] = st[i["stat"]]
         covered = float(st["pop_total"].sum())
-        inside_pop = float(pop[tt != T.OUTSIDE].sum())
+        inside_pop = float(pop.sum())               # the population raster is 0 outside the country
         ctx.log(f"  {layer['id']} {iso3}: population in districts {covered:,.0f} of {inside_pop:,.0f} in the country "
                 f"({100 * covered / inside_pop:.2f} %); districts with no population: {int((st['pop_total'] == 0).sum())}")
     return out

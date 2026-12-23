@@ -6,10 +6,11 @@ Usage (repo root):
 
 Per country (no border crossing: cells outside the country are impassable) and scenario ("existing" or
 "with_proposed") the script writes to data/processed/travel_time/ (git-ignored):
-    tt_lcstation_{scenario}_{iso3}_100m.tif   float32 minutes; -1 unreachable, -9999 outside the country
+    tt_lcstation_{scenario}_{iso3}_100m.tif   float32 minutes; -1 for unreachable and for cells outside the country
     pop_{iso3}_100m.tif                       float32 WorldPop 2025 people per cell (0 outside), same grid
     qa_{scenario}_{iso3}.json                 seeds, snapping, runtime and peak memory
 The district values are computed by the registry builder travel_time_raster_zonal (src/locomotiv/layer_build.py).
+Use --dry-run to print grid sizes, seed counts and a memory estimate without building.
 """
 from __future__ import annotations
 
@@ -79,26 +80,32 @@ def build(iso3: str, scenario: str) -> dict:
     fr = WORK / f"grufs_{iso3}.tif"
     run(["gdalwarp", "-q", "-overwrite", "-r", "min", "-ot", "Int32", "-srcnodata", str(T.GRUFS_NODATA),
          "-dstnodata", str(T.GRUFS_NODATA), *grid_args(bounds), "-of", "GTiff", str(vrt()), str(fr)])
-    # 2) WorldPop on the same grid, summed (people per cell).
+    # 2) WorldPop on the same grid, summed (people per cell). The raw warp is cached in WORK; the population file
+    #    written to OUT is masked to the country (0 outside), so it is the population on the travel-time grid.
     pop_src = ROOT / f"data/geospatial/population/{POP[iso3]}_pop_2025_CN_100m_R2025A_v1.tif"
-    pop_path = OUT / f"pop_{iso3}_100m.tif"
-    if not pop_path.exists() or pop_path.stat().st_mtime < pop_src.stat().st_mtime:
+    pop_raw = WORK / f"popraw_{iso3}.tif"
+    if not pop_raw.exists() or pop_raw.stat().st_mtime < pop_src.stat().st_mtime:
         run(["gdalwarp", "-q", "-overwrite", "-r", "sum", "-srcnodata", "-99999", "-dstnodata", "-1",
-             "-ot", "Float32", *grid_args(bounds), str(pop_src), str(pop_path)])
+             "-ot", "Float32", *grid_args(bounds), str(pop_src), str(pop_raw)])
 
     with rasterio.open(fr) as src:
         stored = src.read(1)
         transform, crs, shape = src.transform, src.crs, src.shape
-    with rasterio.open(pop_path) as src:
+    with rasterio.open(pop_raw) as src:
         assert src.shape == shape and src.transform == transform, "pop and GRUFS grids differ"
         pop = src.read(1)
-    pop = np.where(pop > 0, pop, 0).astype(np.float32)
+    pop = np.where(pop > 0, pop, 0).astype(np.float32)     # WorldPop nodata (-1) counts as zero people
 
     # 3) Mask to the country (cell-centre rule); outside = impassable; no border crossing.
     inside = features.geometry_mask([geom], out_shape=shape, transform=transform, invert=True)
     pop[~inside] = 0
     cost = T.friction_cost(stored, inside)
     del stored
+    pop_out = OUT / f"pop_{iso3}_100m.tif"
+    with rasterio.open(pop_out, "w", driver="GTiff", height=shape[0], width=shape[1], count=1, dtype="float32",
+                       crs=crs, transform=transform, nodata=0, compress="deflate", tiled=True) as dst:
+        dst.write(pop, 1)
+    qa_pop = float(pop.sum())
 
     # 4) Seeds: destinations of this scenario, in this country (LC_Station == 1).
     st = gpd.read_file(STATIONS)
@@ -109,7 +116,8 @@ def build(iso3: str, scenario: str) -> dict:
     st = st[[geom.contains(p) for p in st.geometry]]
     n_seeds = len(st)
     qa = {"country": iso3, "scenario": scenario, "seeds": n_seeds, "shape": list(shape),
-          "passable_cells": int(np.isfinite(cost).sum()), "inside_cells": int(inside.sum())}
+          "passable_cells": int(np.isfinite(cost).sum()), "inside_cells": int(inside.sum()),
+          "population": qa_pop}
     if n_seeds == 0:
         qa["note"] = "no stations in this scenario; outputs are NaN"
         print(f"  no stations: {qa['note']}", flush=True)
@@ -139,7 +147,7 @@ def build(iso3: str, scenario: str) -> dict:
     out = OUT / f"tt_lcstation_{scenario}_{iso3}_100m.tif"
     arr = T.encode(minutes, inside)
     profile = {"driver": "GTiff", "height": shape[0], "width": shape[1], "count": 1, "dtype": "float32",
-               "crs": crs, "transform": transform, "nodata": T.OUTSIDE, "compress": "deflate",
+               "crs": crs, "transform": transform, "nodata": T.NODATA, "compress": "deflate",
                "tiled": True}
     with rasterio.open(out, "w", **profile) as dst:
         dst.write(arr, 1)
@@ -154,13 +162,31 @@ def build(iso3: str, scenario: str) -> dict:
     return qa
 
 
+def plan(iso3: str, scenario: str) -> dict:
+    """Grid size, seed count and a rough memory estimate for one job, without running anything."""
+    geom = country_geom(iso3)
+    x0, y0, x1, y1 = geom.bounds
+    cols = int(np.ceil((x1 - x0) / T.CELL_M)) + 1
+    rows = int(np.ceil((y1 - y0) / T.CELL_M)) + 1
+    st = gpd.read_file(STATIONS)
+    st = st[st["LC_Station"] == 1]
+    if scenario == "existing":
+        st = st[st["Status"] == "Existing"]
+    st = st.to_crs(T.LAEA)
+    n_seeds = int(sum(geom.contains(p) for p in st.geometry))
+    return {"country": iso3, "scenario": scenario, "grid": [rows, cols], "cells": rows * cols,
+            "seeds": n_seeds, "est_gb": round(rows * cols * 115 / 1e9, 1)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--country", choices=sorted(POP))
     ap.add_argument("--scenario", choices=SCENARIOS)
     ap.add_argument("--all", action="store_true", help="every country and scenario (order ZMB, AGO, COD)")
+    ap.add_argument("--res", type=float, default=T.CELL_M, choices=[T.CELL_M],
+                    help="grid cell size in metres (only 100 is supported by the layer registry)")
+    ap.add_argument("--dry-run", action="store_true", help="print grid size, seeds and memory estimate; build nothing")
     a = ap.parse_args(argv)
-    OUT.mkdir(parents=True, exist_ok=True)
     if a.all:
         jobs = [(c, s) for c in ("ZMB", "AGO", "COD") for s in SCENARIOS]
     elif a.country:
@@ -169,6 +195,11 @@ def main(argv=None):
         jobs = []
     if not jobs:
         ap.error("give --country (optionally --scenario) or --all")
+    if a.dry_run:
+        for iso3, scen in jobs:
+            print(plan(iso3, scen))
+        return
+    OUT.mkdir(parents=True, exist_ok=True)
     for iso3, scen in jobs:
         build(iso3, scen)
 

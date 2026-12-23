@@ -439,21 +439,25 @@ layers:
 
   # ------------------------------------------- travel time to Lobito Corridor stations (GRUFS, 100 m)
   # Modelled, not observed. Friction from GRUFS V1 (CC BY-NC-SA 4.0); seeds are stations with LC_Station == 1.
-  # "existing" = existing stations only; "with_proposed" = existing plus proposed (shown with the proposed-link option).
+  # "existing" = existing stations only; "with_proposed" = existing plus proposed. The app shows only the scenario
+  # chosen with the Railway radio, so the labels are the same for both scenarios.
+  # Caveat on every layer: "Modelled; GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster
+  # again. Compare districts; don't use for trip planning."
   - id: tt_lcstation_min_existing
-    label: Travel time to nearest LC station, existing (min)
+    label: Time to corridor station
     kind: district_variable
     palette: Purples
     tooltip: true
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: existing, stat: mean_min}
-    units: minutes
+    units: min
     format: integer
     scale: linear
     description: >-
       Population-weighted mean travel time (walking off-road, GRUFS mixed-mode friction, 100 m grid) from the
       district's people to the nearest existing Lobito Corridor station. Only reachable cells count. Modelled
-      estimate, not an observed journey time.
+      estimate, not an observed journey time. Modelled; GRUFS runs ~0.7-0.9x Google driving times and our 100 m
+      min grid ~12% faster again. Compare districts; don't use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -461,18 +465,20 @@ layers:
     publishable: true
 
   - id: tt_lcstation_min_with_proposed
-    label: Travel time to nearest LC station, incl. proposed (min)
+    label: Time to corridor station
     kind: district_variable
     palette: Purples
-    tooltip: false
+    tooltip: true
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: with_proposed, stat: mean_min}
-    units: minutes
+    units: min
     format: integer
     scale: linear
     description: >-
       As the existing-station layer, but the seeds also include the proposed stations. Shown with the
-      "incl. proposed link" option. Modelled estimate, not an observed journey time.
+      "incl. proposed link" option. Modelled estimate, not an observed journey time. Modelled; GRUFS runs
+      ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't use for
+      trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -480,18 +486,19 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_1h_existing
-    label: Population within 1 h of an LC station, existing
+    label: Within 1 h
     kind: district_variable
     palette: Purples
     tooltip: true
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: existing, stat: share_le_60}
-    units: of population
+    units: ""
     format: percent
     scale: linear
     description: >-
       Share of the district's population whose cell can reach an existing LC station within 60 minutes of
-      walking (GRUFS mixed-mode friction, 100 m grid). Modelled, not observed.
+      walking (GRUFS mixed-mode friction, 100 m grid). Modelled, not observed. Modelled; GRUFS runs ~0.7-0.9x
+      Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -499,17 +506,19 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_1h_with_proposed
-    label: Population within 1 h of an LC station, incl. proposed
+    label: Within 1 h
     kind: district_variable
     palette: Purples
-    tooltip: false
+    tooltip: true
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: with_proposed, stat: share_le_60}
-    units: of population
+    units: ""
     format: percent
     scale: linear
     description: >-
-      As the existing-station share, with the proposed stations added as seeds. Modelled, not observed.
+      As the existing-station share, with the proposed stations added as seeds. Modelled, not observed. Modelled;
+      GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't
+      use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -517,18 +526,19 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_2h_existing
-    label: Population within 2 h of an LC station, existing
+    label: Within 2 h
     kind: district_variable
     palette: Purples
     tooltip: false
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: existing, stat: share_le_120}
-    units: of population
+    units: ""
     format: percent
     scale: linear
     description: >-
       Share of the district's population whose cell can reach an existing LC station within 120 minutes of
-      walking (GRUFS mixed-mode friction, 100 m grid). Modelled, not observed.
+      walking (GRUFS mixed-mode friction, 100 m grid). Modelled, not observed. Modelled; GRUFS runs ~0.7-0.9x
+      Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -536,17 +546,19 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_2h_with_proposed
-    label: Population within 2 h of an LC station, incl. proposed
+    label: Within 2 h
     kind: district_variable
     palette: Purples
     tooltip: false
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: with_proposed, stat: share_le_120}
-    units: of population
+    units: ""
     format: percent
     scale: linear
     description: >-
-      As the existing-station share, with the proposed stations added as seeds. Modelled, not observed.
+      As the existing-station share, with the proposed stations added as seeds. Modelled, not observed. Modelled;
+      GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't
+      use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -554,18 +566,19 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_unreach_existing
-    label: Population with no walking path to an LC station, existing
+    label: No walking path to corridor station
     kind: district_variable
     palette: Purples
     tooltip: false
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: existing, stat: share_unreach}
-    units: of population
+    units: ""
     format: percent
     scale: linear
     description: >-
       Share of the district's population on cells with no modelled path to an existing LC station (water,
-      nodata, or cut off by the friction surface). Modelled, not observed.
+      nodata, or cut off by the friction surface). Modelled, not observed. Modelled; GRUFS runs ~0.7-0.9x Google
+      driving times and our 100 m min grid ~12% faster again. Compare districts; don't use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"
@@ -573,17 +586,19 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_unreach_with_proposed
-    label: Population with no walking path to an LC station, incl. proposed
+    label: No walking path to corridor station
     kind: district_variable
     palette: Purples
     tooltip: false
     builder: travel_time_raster_zonal
     inputs: {dataset: travel_time_lcstation, scenario: with_proposed, stat: share_unreach}
-    units: of population
+    units: ""
     format: percent
     scale: linear
     description: >-
-      As the existing-station share, with the proposed stations added as seeds. Modelled, not observed.
+      As the existing-station share, with the proposed stations added as seeds. Modelled, not observed. Modelled;
+      GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't
+      use for trip planning.
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
     attribution: "Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0)"
     vintage: "GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026"

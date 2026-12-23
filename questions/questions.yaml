@@ -675,12 +675,24 @@ questions:
 
   - id: q_travel_time
     theme: access
-    question: How many people near the corridor are more than 2 hours from a town or railway station?
+    question: How many people near the corridor are more than 2 hours from a Lobito Corridor station?
     variants:
       - Accessibility of the corridor population
-    status: needs_layer
-    needs:
-      layers: ["travel time from the GRUFS friction surface (destinations to be chosen)"]
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [pop_over_2h_within_radius, pop_over_2h_share_within_radius]
+      by: []
+      params: {radius_km: "{radius_km}"}
+      view: kpi
+      template: >-
+        About {pop_over_2h_within_radius} people ({pop_over_2h_share_within_radius}) in districts touching the
+        {radius_km} km zone are more than 2 hours from a corridor station (modelled travel time, GRUFS 2025, 100 m).
+    user_filters: places
+    caveats:
+      - "Modelled travel time by walking or driving on the GRUFS friction surface, not observed. GRUFS runs about 0.7-0.9x Google driving times and our 100 m minimum grid about 12% faster again. Compare districts; do not use for trip planning."
+      - "No border crossing: each country is modelled separately. Cabinda is not modelled, so its people are counted as more than 2 hours away."
+      - "Licence: GRUFS is CC BY-NC-SA 4.0 (non-commercial, share-alike)."
 
   # ------------------------------------------------------------------------------------------------ agriculture / environment
   - id: q_cropland_near_rail

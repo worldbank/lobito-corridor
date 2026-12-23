@@ -22,6 +22,17 @@ def test_barrier_cells_are_unreachable_and_seed_is_zero():
     assert tt[0, 1] == T.NO_PATH and tt[0, 2] == T.NO_PATH     # behind the nodata column
 
 
+def test_two_seeds_one_barrier_and_outside_cells_are_minus_one():
+    # 1x5 row, 1 min per cell. Seeds at both ends; column 2 is a barrier (nodata); column 4 lies outside the country.
+    stored = np.full((1, 5), 100000, dtype=np.int64)
+    stored[0, 2] = T.GRUFS_NODATA
+    inside = np.array([[True, True, True, True, False]])
+    cost = T.friction_cost(stored, inside)
+    minutes = T.travel_minutes(cost, [(0, 0), (0, 3)])
+    tt = T.encode(minutes, inside)
+    assert tt.tolist() == [[0.0, 1.0, T.NO_PATH, 0.0, T.NODATA]]
+
+
 def test_district_stats_mean_shares_and_unreachable():
     tt = np.array([[0.0, 50.0, 100.0, T.NO_PATH, 5.0]], dtype=np.float32)
     pop = np.array([[10.0, 10.0, 10.0, 10.0, 5.0]])

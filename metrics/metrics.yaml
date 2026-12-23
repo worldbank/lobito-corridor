@@ -76,6 +76,15 @@ fragments:                                  # reusable SQL, written {{name}} ins
   z_road_km_all: >-
     COALESCE((SELECT z.road_km_all FROM adm2_zone_totals z
               WHERE z.adm2_code = d.adm2_code AND z.network = :network AND z.radius_km = :radius_km), 0)
+  # travel time to the nearest corridor station (GRUFS, adm2_layers). :network existing -> _existing columns,
+  # otherwise (corridor) -> _with_proposed. d_tt_min is NULL for districts cut off by the no-border rule (Cabinda).
+  d_tt_min: >-
+    (SELECT CASE WHEN :network = 'existing' THEN v.tt_lcstation_min_existing ELSE v.tt_lcstation_min_with_proposed END
+     FROM adm2_layers v WHERE v.adm2_code = d.adm2_code)
+  d_pop_share_2h: >-
+    COALESCE((SELECT CASE WHEN :network = 'existing' THEN v.pop_share_lcstation_2h_existing
+                          ELSE v.pop_share_lcstation_2h_with_proposed END
+              FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
 
 metrics:
   mapped_activities:
@@ -285,6 +294,62 @@ metrics:
     note: >-
       OSM power lines (Overture release 2026-11-18.0) inside the selected districts. OSM grid coverage is incomplete,
       especially in DRC and Angola: a lower bound. Place filters select districts; activity filters do not change it.
+
+  # ---- travel time to the nearest Lobito corridor station (GRUFS, modelled; see layers.yaml travel block) -------
+  travel_min_district:
+    label: Travel time to the nearest corridor station, district (min, modelled)
+    grain: district
+    requires_by: [adm2_code]
+    params: {network: {default: corridor, choices: [corridor, existing]}}   # corridor = incl. the proposed link
+    requires:
+      - &layers_tt_require
+        table: adm2_layers
+        column: tt_lcstation_min_existing
+        message: needs the travel-time district fields (scripts/build_travel_time.py, then build_layers.py and the bundle).
+    sql: MAX({{d_tt_min}})
+    dax: >-
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      RETURN IF ( Existing, MAX ( adm2_layers[tt_lcstation_min_existing] ), MAX ( adm2_layers[tt_lcstation_min_with_proposed] ) )
+    format: integer
+    note: >-
+      Population-weighted mean minutes over the reachable cells of the district, by road/track walking from the
+      nearest station (GRUFS friction, 100 m). Modelled: compare districts, do not use for trip planning.
+      Blank for Cabinda (no border crossing in the model).
+
+  pop_over_2h_within_radius:
+    label: People more than 2 h from a corridor station, districts touching the zone (people, modelled)
+    grain: district
+    params: *region_params
+    requires:
+      - *region_dist_require
+      - *layers_tt_require
+      - *layers_pop_require
+    checks: *region_checks
+    sql: SUM(CASE WHEN {{in_region}} THEN {{d_population}} * (1 - {{d_pop_share_2h}}) ELSE 0 END)
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUMX ( adm2_layers, adm2_layers[population] * ( 1 - IF ( Existing, adm2_layers[pop_share_lcstation_2h_existing], adm2_layers[pop_share_lcstation_2h_with_proposed] ) ) ), Districts )"
+    format: integer
+    note: >-
+      WorldPop 2025 population of the selected districts that is NOT within 120 min of a corridor station by the GRUFS
+      model, including people with no walking path. Modelled and population-weighted within each district. Place
+      filters select districts; activity filters do not change it.
+
+  pop_over_2h_share_within_radius:
+    label: Share of people more than 2 h from a corridor station, districts touching the zone (modelled)
+    grain: district
+    params: *region_params
+    requires:
+      - *region_dist_require
+      - *layers_tt_require
+      - *layers_pop_require
+    checks: *region_checks
+    sql: >-
+      SUM(CASE WHEN {{in_region}} THEN {{d_population}} * (1 - {{d_pop_share_2h}}) ELSE 0 END)
+      / NULLIF(SUM(CASE WHEN {{in_region}} THEN {{d_population}} ELSE 0 END), 0)
+    dax: "<VARs and Districts as in population_within_radius> RETURN DIVIDE ( CALCULATE ( SUMX ( adm2_layers, adm2_layers[population] * ( 1 - IF ( Existing, adm2_layers[pop_share_lcstation_2h_existing], adm2_layers[pop_share_lcstation_2h_with_proposed] ) ) ), Districts ), CALCULATE ( SUM ( adm2_layers[population] ), Districts ) )"
+    format: percent
+    note: >-
+      Same population as pop_over_2h_within_radius, as a share of the population of the selected districts. Modelled
+      (GRUFS); see the caveat in the travel-time question.
 
   mines_within_radius:
     label: Mines and quarries, districts touching the zone (USGS, 2018)

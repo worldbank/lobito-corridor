@@ -13,8 +13,9 @@ GRUFS_SCALE = 1e-7            # README.txt: stored value x 1e-7 = minutes per me
 GRUFS_NODATA = 2147483647
 CELL_M = 100.0
 LAEA = "+proj=laea +lat_0=-8 +lon_0=24 +datum=WGS84 +units=m"
-NO_PATH = -1.0                # minutes written for cells inside the country that no station can reach
-OUTSIDE = -9999.0             # minutes written for cells outside the country
+NODATA = -1.0                 # raster nodata; also the value for cells that no station can reach
+NO_PATH = NODATA              # inside the country, no station reachable
+OUTSIDE = NODATA              # outside the country (same nodata; population is 0 there)
 SNAP_WARN_M = 500.0           # seeds moved further than this to a passable cell are logged
 
 
@@ -53,7 +54,7 @@ def travel_minutes(cost: np.ndarray, seeds: list[tuple[int, int]]) -> np.ndarray
 
 
 def encode(minutes: np.ndarray, inside: np.ndarray) -> np.ndarray:
-    """float32 raster: minutes, NO_PATH for unreachable, OUTSIDE outside the country."""
+    """float32 raster: minutes; NODATA (-1) for unreachable cells and for cells outside the country."""
     out = np.where(np.isfinite(minutes), minutes, NO_PATH).astype(np.float32)
     out[~inside] = OUTSIDE
     return out

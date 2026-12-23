@@ -564,6 +564,12 @@ def region_kpis(params: dict) -> None:
         col.metric(spec["label"].split(" (")[0], "-" if v is None or pd.isna(v) else fmt[m](v), help=help_)
 
 
+def scenario_ok(layer: dict, network: str) -> bool:
+    """Travel-time layers carry a scenario: 'existing' for the existing railway, 'with_proposed' for the corridor."""
+    scenario = (layer.get("inputs") or {}).get("scenario")
+    return scenario is None or scenario == ("existing" if network == "existing" else "with_proposed")
+
+
 def page_map():
     st.header("Map: corridor funding allocated to districts")
     c1, c2, c3 = st.columns([1, 1.3, 1.3])
@@ -587,12 +593,14 @@ def page_map():
     # ---- Layers (sidebar): every option comes from the registry
     reg = registry()
     values = layer_values()
-    dvars = [l for l in L.visible_layers(reg, "district_variable") if l["id"] in values.columns]
+    dvars = [l for l in L.visible_layers(reg, "district_variable")
+             if l["id"] in values.columns and scenario_ok(l, network)]
     ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None]
     tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
     st.sidebar.subheader("Colour districts by")
+    # key depends on the railway network: travel-time layers differ by network, so a stored choice can be stale
     colour_by = st.sidebar.radio("Colour districts by", ["funding", "gap_ratio"] + [l["id"] for l in dvars],
-                                 key="l_colour", label_visibility="collapsed",
+                                 key=f"l_colour_{network}", label_visibility="collapsed",
                                  format_func=lambda k: "Allocated corridor funding" if k == "funding"
                                  else "Funding gap ratio" if k == "gap_ratio"
                                  else L.by_id(reg)[k]["label"] + tag(L.by_id(reg)[k]))
@@ -642,7 +650,8 @@ def page_map():
         tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})"]
         for l in tip_vars:
             x = values[l["id"]].get(code)
-            shown = "no data" if x is None or pd.isna(x) else f"{fmt_value(x, l['format'])} {html.escape(l['units'])}"
+            shown = "no data" if x is None or pd.isna(x) else " ".join(
+                s for s in (fmt_value(x, l["format"]), html.escape(l["units"])) if s)
             text = f"{html.escape(l['label'])}{tag(l)}: {shown}"
             tip.append(f"<b>{text}</b>" if l["id"] == colour_by else text)
         funding = f"Allocated corridor funding: {fmt_usd(v)}"

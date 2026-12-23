@@ -17,6 +17,11 @@ from locomotiv.metrics import MetricEngine  # noqa: E402
 
 REG = L.load_registry()
 
+
+def corridor_scenario(layers):
+    """The app's default network is 'corridor', which shows only the with_proposed travel-time scenario."""
+    return [l for l in layers if (l.get("inputs") or {}).get("scenario") in (None, "with_proposed")]
+
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 PAGES = ["Overview", "Funding", "Sector", "Activities", "Map", "Key Actions"]
 KPIS = [("Mapped activities", "mapped_activities"), ("Under implementation", "activities_under_implementation"),
@@ -64,9 +69,9 @@ def _deck_layers(at):
 
 def test_colour_is_radio_not_selectbox():
     at = run("Map")
-    assert not any(s.key == "l_colour" for s in at.sidebar.selectbox)
-    radio = at.sidebar.radio(key="l_colour")
-    dvars = L.layers(REG, "district_variable", publishable=True)
+    assert not any(s.key == "l_colour_corridor" for s in at.sidebar.selectbox)
+    radio = at.sidebar.radio(key="l_colour_corridor")
+    dvars = corridor_scenario(L.layers(REG, "district_variable", publishable=True))
     assert len(radio.options) == 2 + len(dvars)
     assert "Allocated corridor funding" in radio.options and "Funding gap ratio" in radio.options
     radio.set_value("population")
@@ -186,7 +191,7 @@ def test_map_region_kpis_match_metric_layer(filters, radius):
 def test_gap_ratio_scope_radio_and_ranked_table():
     at = run("Map")
     assert not any(r.key == "m_gap_scope" for r in at.sidebar.radio)      # only when the gap ratio is coloured
-    at.radio(key="l_colour").set_value("gap_ratio")
+    at.sidebar.radio(key="l_colour_corridor").set_value("gap_ratio")
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     scope = at.sidebar.radio(key="m_gap_scope")
