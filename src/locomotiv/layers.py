@@ -19,7 +19,9 @@ import yaml
 from . import config as cfg
 
 BUILDERS = ("raster_zonal_sum", "travel_time_raster_zonal", "ratio_of_two_variables", "vector_length_by_class",
-            "point_count", "nearest_point_distance", "nearest_class_distance", "vector_overlay")
+            "point_count", "nearest_point_distance", "nearest_class_distance", "vector_overlay", "travel_time_surface")
+SURFACE_BUILDER = "travel_time_surface"        # overlay drawn as a PNG (scripts/build_travel_time_overlay.py)
+SURFACE_SCENARIOS = ("existing", "with_proposed")
 KINDS = ("district_variable", "overlay")
 SCALES = ("linear", "log")
 FORMATS = ("integer", "decimal1", "decimal2", "usd", "percent")
@@ -74,8 +76,11 @@ def validate(reg: dict) -> list[str]:
         ds = (l["inputs"] or {}).get("dataset")
         if ds is not None and ds not in datasets:
             errs.append(f"{lid}: unknown dataset {ds!r}")
-        if l["kind"] == "overlay" and l["builder"] != "vector_overlay":
-            errs.append(f"{lid}: overlays use the vector_overlay builder")
+        if l["kind"] == "overlay" and l["builder"] not in ("vector_overlay", SURFACE_BUILDER):
+            errs.append(f"{lid}: overlays use the vector_overlay or travel_time_surface builder")
+        if l["builder"] == SURFACE_BUILDER and (l["kind"] != "overlay"
+                                                or (l.get("inputs") or {}).get("scenario") not in SURFACE_SCENARIOS):
+            errs.append(f"{lid}: travel_time_surface is an overlay with inputs.scenario in {SURFACE_SCENARIOS}")
         if "tooltip" in l and not isinstance(l["tooltip"], bool):
             errs.append(f"{lid}: tooltip must be true or false")
         if l.get("tooltip") and l["kind"] != "district_variable":
@@ -143,6 +148,12 @@ def colour_key(layer: dict) -> str:
 
 def overlay_file(layer: dict) -> str:
     return f"overlay_{layer['id']}.geojson"
+
+
+def surface_files(layer: dict) -> tuple[str, str]:
+    """(PNG, JSON sidecar) written by scripts/build_travel_time_overlay.py for a travel_time_surface overlay."""
+    scen = layer["inputs"]["scenario"]
+    return f"tt_lcstation_{scen}.png", f"tt_lcstation_{scen}.json"
 
 
 def show_draft() -> bool:

@@ -303,19 +303,23 @@ def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
     values = ["funding", "gap_ratio"] + [L.colour_key(l) for l in corridor_scenario(L.visible_layers(REG, "district_variable", draft))]
     assert len(at.sidebar.radio(key="l_colour").options) == len(values)
+    overlays = corridor_scenario(L.visible_layers(REG, "overlay", draft))
     for v in values:
         at.sidebar.radio(key="l_colour").set_value(v)
-        for l in L.visible_layers(REG, "overlay", draft):
+        for l in overlays:
             at.sidebar.checkbox(key=f"l_ov_{l['id']}").check()
         at.run()
         assert not at.exception, (v, [e.message for e in at.exception])
         spec = json.loads(at.get("deck_gl_json_chart")[0].proto.json)
         ids = [l["id"] for l in spec["layers"]]
-        visible = L.visible_layers(REG, "overlay", draft)
-        above = [l["id"] for l in visible if l.get("style", {}).get("draw_above_rail")]
-        below = [l["id"] for l in visible if l["id"] not in above]
-        assert ids[:3] == ["districts", "buffer", "selected"]
-        assert [i for i in ids if i.startswith("overlay_")] == [f"overlay_{i}" for i in below + above]
+        surf = [i for i in ids if i.startswith("overlay_travel_time_surface")]
+        if surf:   # districts fill, surface bitmap, district outlines, then buffer and selected
+            assert ids[:4] == ["districts", surf[0], "district_outlines", "buffer"] and ids[4] == "selected"
+        else:
+            assert ids[:3] == ["districts", "buffer", "selected"]
+        above = [l["id"] for l in overlays if l.get("style", {}).get("draw_above_rail")]
+        below = [l["id"] for l in overlays if l["id"] not in above and l["builder"] != L.SURFACE_BUILDER]
+        assert [i for i in ids if i.startswith("overlay_") and i not in surf] == [f"overlay_{i}" for i in below + above]
         assert ids[ids.index("rail") + 1:] == [f"overlay_{i}" for i in above]
         legend = " ".join(m.value for m in at.markdown)
         if v == "gap_ratio":
@@ -358,3 +362,25 @@ def test_app_shows_draft_badge_with_env(monkeypatch, tmp_path):
     finally:
         st.cache_data.clear()
         st.cache_resource.clear()
+
+
+def test_travel_time_surfaces_exist_and_fall_inside_study_countries():
+    adm0 = json.loads((ROOT / "data/geospatial/admin/WB_GAD_ADM0_LOBITO.geojson").read_text(encoding="utf-8"))
+    xs, ys = [], []
+    for f in adm0["features"]:
+        stack = [f["geometry"]["coordinates"]]
+        while stack:
+            c = stack.pop()
+            if isinstance(c[0], (int, float)):
+                xs.append(c[0]); ys.append(c[1])
+            else:
+                stack.extend(c)
+    west, south, east, north = min(xs), min(ys), max(xs), max(ys)
+    surfaces = [l for l in L.layers(REG, "overlay") if l["builder"] == L.SURFACE_BUILDER]
+    assert len(surfaces) == 2
+    for l in surfaces:
+        png, meta_name = L.surface_files(l)
+        assert (ROOT / "data/public/overlays" / png).exists()
+        meta = json.loads((ROOT / "data/public/overlays" / meta_name).read_text(encoding="utf-8"))
+        w, s, e, n = meta["bounds_lonlat"]
+        assert west - 0.5 <= w < e <= east + 0.5 and south - 0.5 <= s < n <= north + 0.5, l["id"]

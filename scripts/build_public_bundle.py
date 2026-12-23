@@ -92,6 +92,16 @@ def registry_layers(src: Path) -> tuple[pd.DataFrame | None, dict, list[dict]]:
     elif cols:
         print(f"warning: {parquet} missing: no district layers published (run scripts/build_layers.py)")
     for l in L.layers(reg, "overlay", publishable=True):
+        if l["builder"] == L.SURFACE_BUILDER:            # PNG + JSON sidecar, both under overlays/ in the bundle
+            png, js = L.surface_files(l)
+            fp, fj = _not_staging(src / cfg.OVERLAY_DIR.name / png), _not_staging(src / cfg.OVERLAY_DIR.name / js)
+            if fp.exists() and fj.exists():
+                overlays[f"overlays/{png}"] = fp.read_bytes()
+                overlays[f"overlays/{js}"] = fj.read_text(encoding="utf-8")
+                included.append(l)
+            else:
+                print(f"warning: overlay {l['id']} not built yet (run scripts/build_travel_time_overlay.py)")
+            continue
         f = _not_staging(src / cfg.OVERLAY_DIR.name / L.overlay_file(l))
         if f.exists():
             overlays[L.overlay_file(l)] = f.read_text(encoding="utf-8")
@@ -153,14 +163,19 @@ def build(src: Path = cfg.OUT_DIR, out: Path = cfg.PUBLIC_DIR, approved_only: bo
         if text.apply(lambda c: c.str.contains(EMAIL)).any().any():
             raise SystemExit(f"E-mail address found in {name}; refusing to publish")
     for name, txt in geo_text.items():
-        if EMAIL.search(txt):
+        if isinstance(txt, str) and EMAIL.search(txt):
             raise SystemExit(f"E-mail address found in {name}; refusing to publish")
 
     written = []
+    out.joinpath("overlays").mkdir(exist_ok=True)
     for name, df in tables.items():
         df.to_csv(out / f"{name}.csv", index=False, encoding="utf-8-sig"); written.append(f"{name}.csv")
     for name, txt in geo_text.items():
-        (out / name).write_text(txt, encoding="utf-8"); written.append(name)
+        if isinstance(txt, bytes):
+            (out / name).write_bytes(txt)
+        else:
+            (out / name).write_text(txt, encoding="utf-8")
+        written.append(name)
     written.append("CREDITS.md")
     (out / "CREDITS.md").write_text(
         "# Data credits\n* Activity data: LoCoMOTIV / KoBo tracker (aggregated, contact fields removed).\n"
@@ -169,7 +184,11 @@ def build(src: Path = cfg.OUT_DIR, out: Path = cfg.PUBLIC_DIR, approved_only: bo
         + "".join(f"* {L.credit_line(l)}.\n" for l in included), encoding="utf-8")
 
     layer_ids = {L.DISTRICT_PUBLIC: [l["id"] for l in included if l["kind"] == "district_variable"]}
-    layer_ids.update({L.overlay_file(l): [l["id"]] for l in included if l["kind"] == "overlay"})
+    layer_ids.update({L.overlay_file(l): [l["id"]] for l in included
+                      if l["kind"] == "overlay" and l["builder"] != L.SURFACE_BUILDER})
+    for l in included:
+        if l["builder"] == L.SURFACE_BUILDER:
+            layer_ids.update({f"overlays/{f}": [l["id"]] for f in L.surface_files(l)})
     layer_ids[ZONE_PUBLIC] = zone_ids
     write_manifest(out, written, layer_ids)
 

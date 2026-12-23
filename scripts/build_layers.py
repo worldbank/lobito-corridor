@@ -57,6 +57,8 @@ def main():
     overlays = {}
     for l in todo:
         t = time.time()
+        if l["builder"] == L.SURFACE_BUILDER:                     # PNG overlays: built by build_travel_time_overlay.py
+            continue
         ctx.log(f"[{l['id']}] {l['builder']}{'' if l['publishable'] else '  (DRAFT)'}")
         res = BUILDER_FUNCS[l["builder"]](l, ctx)
         (overlays if l["kind"] == "overlay" else ctx.columns)[l["id"]] = res

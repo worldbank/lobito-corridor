@@ -498,7 +498,7 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
 BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables,
                                          vector_length_by_class, point_count, nearest_point_distance,
                                          nearest_class_distance, vector_overlay)}
-assert set(BUILDER_FUNCS) == set(L.BUILDERS)
+assert set(BUILDER_FUNCS) | {L.SURFACE_BUILDER} == set(L.BUILDERS)  # surfaces are PNGs, built by build_travel_time_overlay.py
 
 
 def order(reg: dict) -> list[dict]:

@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 5388,
-      "sha256": "ceb9b380a2a8b26633529e1fbe44228cb6d037cb8e5c1df429364d4b73d8eb7b",
+      "bytes": 5837,
+      "sha256": "b46929eb6b6db52b7ecc196d06f9ae8c556257d4059a462da3800152781e13d9",
       "layer_ids": []
     },
     {
@@ -126,6 +126,38 @@
       "sha256": "3d5763357b4f9b411eb06fc8248c8c4cf5ddb6c0ada587ed7d578d9f7086d458",
       "layer_ids": [
         "roads_major"
+      ]
+    },
+    {
+      "file": "overlays/tt_lcstation_existing.json",
+      "bytes": 1030,
+      "sha256": "f69a68f2bed837f70d163bd85aec9a5f06ba1d991651be2f0dd5ffd974411b55",
+      "layer_ids": [
+        "travel_time_surface_existing"
+      ]
+    },
+    {
+      "file": "overlays/tt_lcstation_existing.png",
+      "bytes": 130203,
+      "sha256": "c2ff512503e789697164d2a905a3ce503b778f03f62e5bb12ede0f0cfd84b499",
+      "layer_ids": [
+        "travel_time_surface_existing"
+      ]
+    },
+    {
+      "file": "overlays/tt_lcstation_with_proposed.json",
+      "bytes": 1040,
+      "sha256": "82b994cb235c1d3a93302046e728f74188587983455f979cecd6be2ab46808bd",
+      "layer_ids": [
+        "travel_time_surface_with_proposed"
+      ]
+    },
+    {
+      "file": "overlays/tt_lcstation_with_proposed.png",
+      "bytes": 135311,
+      "sha256": "68161caf997c58e2c8c031c4c8a3f0f2cb2c8d98fb85a4164f364030129230a9",
+      "layer_ids": [
+        "travel_time_surface_with_proposed"
       ]
     },
     {

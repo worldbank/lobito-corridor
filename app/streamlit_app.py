@@ -12,6 +12,8 @@ Rules this file follows
 * no geopandas at runtime: GeoJSON is read with json
 """
 from __future__ import annotations
+import base64
+import functools
 import html
 import json
 import math
@@ -121,8 +123,42 @@ def overlay_path(layer: dict):
     folder = DATA if layer["publishable"] else STAGING
     if not layer["publishable"] and not L.show_draft():
         return None
-    p = folder / L.overlay_file(layer)
+    if layer["builder"] == L.SURFACE_BUILDER:              # PNG surface lives in the bundle's overlays/ folder
+        p = folder / "overlays" / L.surface_files(layer)[0]
+    else:
+        p = folder / L.overlay_file(layer)
     return p if p.exists() else None
+
+
+@functools.lru_cache(maxsize=4)
+def surface_meta(path: str) -> dict:
+    """Sidecar JSON of a travel-time surface (bounds, hour bins and colours)."""
+    p = Path(path)
+    return json.loads(p.with_suffix(".json").read_text(encoding="utf-8"))
+
+
+@functools.lru_cache(maxsize=4)
+def surface_uri(path: str) -> str:
+    return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
+
+
+def surface_layer(layer: dict) -> pdk.Layer:
+    """Travel-time surface as a BitmapLayer: image from data/public, bounds (lon/lat) from its JSON sidecar."""
+    path = str(overlay_path(layer))
+    w, s, e, n = surface_meta(path)["bounds_lonlat"]
+    return pdk.Layer("BitmapLayer", id=f"overlay_{layer['id']}", image=surface_uri(path),
+                     bounds=[w, s, e, n], opacity=0.6, pickable=False)
+
+
+def surface_legend(layer: dict):
+    meta = surface_meta(str(overlay_path(layer)))
+    chips = "".join(f"<span style='display:inline-block;width:14px;height:14px;background:{b['colour']};"
+                    f"border:1px solid #888;margin:0 4px 0 12px;vertical-align:middle'></span>{html.escape(b['label'])}"
+                    for b in meta["bins"])
+    st.markdown(f"**{html.escape(layer['label'])}, hours to the nearest station:**{chips} "
+                f"<span style='margin-left:12px'>transparent = no data or not reachable</span>",
+                unsafe_allow_html=True)
+
 
 
 def buffer_feature(network: str, radius: int) -> dict:
@@ -390,13 +426,23 @@ def fc(features: list) -> dict:
     return {"type": "FeatureCollection", "features": features}
 
 
-def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overlays: list = (), top: list = ()) -> list:
+def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overlays: list = (), top: list = (),
+               surface: list = ()) -> list:
     """The Map page's deck.gl layers, bottom to top. All GeoJsonLayer (Polygon/MultiPolygon/(Multi)LineString/
-    Point). Order: districts (fill + thin borders), buffer outline, selected outline, overlays, railway,
-    then top overlays (style draw_above_rail, e.g. stations)."""
+    Point) except the optional BitmapLayer surface. Order: districts (fill + thin borders), buffer outline, selected
+    outline, overlays, railway, then top overlays (style draw_above_rail, e.g. stations). With a surface, the
+    district fill sits below it and the district borders above it."""
+    if surface:
+        dist = [pdk.Layer("GeoJsonLayer", districts, id="districts", pickable=True, filled=True, stroked=False,
+                          get_fill_color="properties.fill"),
+                *surface,
+                pdk.Layer("GeoJsonLayer", districts, id="district_outlines", filled=False, stroked=True,
+                          **LINE_STYLE, **STYLE["districts"])]
+    else:
+        dist = [pdk.Layer("GeoJsonLayer", districts, id="districts", pickable=True, filled=True, stroked=True,
+                          get_fill_color="properties.fill", **LINE_STYLE, **STYLE["districts"])]
     return [
-        pdk.Layer("GeoJsonLayer", districts, id="districts", pickable=True, filled=True, stroked=True,
-                  get_fill_color="properties.fill", **LINE_STYLE, **STYLE["districts"]),
+        *dist,
         pdk.Layer("GeoJsonLayer", buffer, id="buffer", filled=False, stroked=True, **LINE_STYLE, **STYLE["buffer"]),
         pdk.Layer("GeoJsonLayer", selected, id="selected", filled=False, stroked=True, **LINE_STYLE, **STYLE["selected"]),
         *overlays,
@@ -610,7 +656,7 @@ def page_map():
     dvars = travel_first([l for l in L.visible_layers(reg, "district_variable")
                           if l["id"] in values.columns and scenario_ok(l, network)])
     by_key = {L.colour_key(l): l for l in dvars}           # colour radio key -> this network's layer
-    ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None]
+    ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None and scenario_ok(l, network)]
     tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
     st.sidebar.subheader("Colour districts by")
     # one key for both railway networks: a travel-time choice survives switching the railway radio
@@ -706,10 +752,12 @@ def page_map():
                              "Population": values["population"].get(code), "Funding (USD)": v,
                              "Funding per person (USD)": gap_value("funding_per_person_usd", code),
                              "Gap ratio": ratio, "Shortfall (USD)": gap_value("funding_shortfall_usd", code)})
-    above_rail = [l for l in shown_ovls if l.get("style", {}).get("draw_above_rail")]
-    overlay_layers = [overlay_layer(l) for l in shown_ovls if l not in above_rail]
+    surfaces = [l for l in shown_ovls if l["builder"] == L.SURFACE_BUILDER]
+    vector_ovls = [l for l in shown_ovls if l["builder"] != L.SURFACE_BUILDER]
+    above_rail = [l for l in vector_ovls if l.get("style", {}).get("draw_above_rail")]
+    overlay_layers = [overlay_layer(l) for l in vector_ovls if l not in above_rail]
     layers = map_layers(fc(feats), fc(selected), buffer_feature(network, radius), rail_layer(network), overlay_layers,
-                        top=[overlay_layer(l) for l in above_rail])
+                        top=[overlay_layer(l) for l in above_rail], surface=[surface_layer(l) for l in surfaces])
     st.pydeck_chart(CompactDeck(layers=layers, map_provider="carto", map_style="light",
                              initial_view_state=pdk.ViewState(latitude=-11.5, longitude=22.5, zoom=4.3),
                              tooltip={"html": "{tip}", "style": {"fontSize": "12px"}}),
@@ -720,6 +768,8 @@ def page_map():
         legend(vmax)
     else:
         var_legend(var, scale)
+    for l in surfaces:
+        surface_legend(l)
     if gap_on and gap_rows:
         st.markdown("**Districts in the selected region, ranked by funding shortfall** (population share minus funding "
                     "share, USD; rated districts only)")

@@ -1,0 +1,51 @@
+{
+  "scenario": "with_proposed",
+  "image": "tt_lcstation_with_proposed.png",
+  "crs_of_image": "EPSG:3857",
+  "resolution_m": 1000.0,
+  "bounds_lonlat": [
+    11.50175,
+    -18.08798,
+    33.99592,
+    5.48785
+  ],
+  "bins": [
+    {
+      "label": "0-1 h",
+      "colour": "#e6e4f2",
+      "min_minutes": 0,
+      "max_minutes": 60
+    },
+    {
+      "label": "1-2 h",
+      "colour": "#cbc9e2",
+      "min_minutes": 60,
+      "max_minutes": 120
+    },
+    {
+      "label": "2-4 h",
+      "colour": "#9e9ac8",
+      "min_minutes": 120,
+      "max_minutes": 240
+    },
+    {
+      "label": "4-8 h",
+      "colour": "#756bb1",
+      "min_minutes": 240,
+      "max_minutes": 480
+    },
+    {
+      "label": "8-24 h",
+      "colour": "#54278f",
+      "min_minutes": 480,
+      "max_minutes": 1440
+    },
+    {
+      "label": "> 24 h",
+      "colour": "#3f007d",
+      "min_minutes": 1440,
+      "max_minutes": null
+    }
+  ],
+  "source": "Travel time modelled from GRUFS V1 (Kosmidou-Bradley et al. 2026, 4TU.ResearchData), CC BY-NC-SA 4.0"
+}

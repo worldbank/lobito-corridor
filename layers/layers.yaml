@@ -10,7 +10,9 @@
 #   id               column name in adm2_layers (district_variable) or overlay_<id>.geojson (overlay)
 #   kind             district_variable | overlay
 #   builder          raster_zonal_sum | ratio_of_two_variables | vector_length_by_class | point_count |
-#                    nearest_point_distance | nearest_class_distance | vector_overlay
+#                    nearest_point_distance | nearest_class_distance | vector_overlay | travel_time_surface
+#                    travel_time_surface: overlay drawn as a PNG (hour bins) from the travel-time rasters, built by
+#                    scripts/build_travel_time_overlay.py; inputs: {scenario: existing | with_proposed}.
 #   units, format    format: integer | decimal1 | decimal2 | usd | percent
 #   scale            linear | log   (colour scale on the map)
 #   palette          optional, district_variable only (default Blues): ColorBrewer sequential scheme for the map fill
@@ -36,7 +38,7 @@
 #                    same id, name, type and lat/lon (6 dp) become one point with the commodities joined by ", ";
 #                    source_id = id + "-" + sha1(name|lat|lon|type)[:8], which must be unique.
 
-builders: [raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, nearest_class_distance, vector_overlay]
+builders: [raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, nearest_class_distance, vector_overlay, travel_time_surface]
 
 road_classes:
   major: &major_roads [motorway, motorway_link, trunk, trunk_link, primary, primary_link, secondary, secondary_link]
@@ -337,6 +339,45 @@ layers:
                  default: [255, 255, 255, 255]}
     tooltip_fields:
       Status: Status
+
+  # Travel-time surface (PNG, ~1 km, hour bins). Off by default; the Railway radio picks the scenario.
+  - id: travel_time_surface_existing
+    label: Travel time to corridor station, existing railway (surface)
+    kind: overlay
+    builder: travel_time_surface
+    inputs: {scenario: existing}
+    units: hours (bins)
+    format: decimal1
+    scale: linear
+    description: >-
+      Modelled travel time (hour bins) to the nearest Lobito Corridor station on the existing railway. Built from
+      GRUFS V1 friction (CC BY-NC-SA 4.0) on a 100 m grid, averaged to about 1 km. Modelled, not observed.
+      GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare areas; don't use
+      for trip planning.
+    licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData)"
+    attribution: "GRUFS V1 (Kosmidou-Bradley et al. 2026, 4TU.ResearchData)"
+    vintage: "GRUFS V1 friction; stations file received 2026-12-13"
+    default_visible: false
+    publishable: true
+
+  - id: travel_time_surface_with_proposed
+    label: Travel time to corridor station, incl. proposed link (surface)
+    kind: overlay
+    builder: travel_time_surface
+    inputs: {scenario: with_proposed}
+    units: hours (bins)
+    format: decimal1
+    scale: linear
+    description: >-
+      Modelled travel time (hour bins) to the nearest Lobito Corridor station, existing and proposed stations. Built
+      from GRUFS V1 friction (CC BY-NC-SA 4.0) on a 100 m grid, averaged to about 1 km. Modelled, not observed.
+      GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare areas; don't use
+      for trip planning.
+    licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData)"
+    attribution: "GRUFS V1 (Kosmidou-Bradley et al. 2026, 4TU.ResearchData)"
+    vintage: "GRUFS V1 friction; stations file received 2026-12-13"
+    default_visible: false
+    publishable: true
 
   # ---------------------------------------------------------------- electricity grid (Overture, OSM-derived)
   - id: grid_km_transmission
