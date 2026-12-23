@@ -336,6 +336,41 @@ def raster_zonal_sum(layer: dict, ctx: Ctx) -> pd.Series:
     return out
 
 
+def travel_time_raster_zonal(layer: dict, ctx: Ctx) -> pd.Series:
+    """Population statistics of districts from the per-country travel-time rasters (scripts/build_travel_time.py):
+    population-weighted mean minutes to the nearest station, or population shares within 60 / 120 minutes or
+    without a path. Cell centre rule; each country on its own grid; a country with no output file gets NaN."""
+    import rasterio
+    from rasterio import features
+    from . import travel_time as T
+    i = layer["inputs"]
+    ds = ctx.ds(i["dataset"])
+    out = pd.Series(np.nan, index=ctx.base.adm2_code, name=layer["id"])
+    for iso3 in ds["countries"]:
+        sub = ctx.base[ctx.base.iso3 == iso3].reset_index(drop=True)
+        tt_path = _path(ds["dir"]) / f"tt_lcstation_{i['scenario']}_{iso3}_100m.tif"
+        pop_path = _path(ds["dir"]) / f"pop_{iso3}_100m.tif"
+        if not tt_path.exists():
+            ctx.log(f"  {layer['id']} {iso3}: no travel-time raster for scenario {i['scenario']!r}; NaN")
+            continue
+        with rasterio.open(tt_path) as r:
+            tt, transform, shape, crs = r.read(1), r.transform, r.shape, r.crs
+        with rasterio.open(pop_path) as r:
+            assert r.shape == shape and r.transform == transform, f"{pop_path.name} is not on the travel-time grid"
+            pop = np.clip(r.read(1), 0, None)       # WorldPop nodata (-1 after the warp) counts as zero people
+        geoms = sub.to_crs(T.LAEA).geometry
+        codes = features.rasterize(((g, k) for k, g in enumerate(geoms)), out_shape=shape, transform=transform,
+                                   fill=-1, dtype="int32")
+        codes[tt == T.OUTSIDE] = -1
+        st = T.district_stats(tt, pop, codes, len(sub))
+        out.loc[sub.adm2_code.values] = st[i["stat"]]
+        covered = float(st["pop_total"].sum())
+        inside_pop = float(pop[tt != T.OUTSIDE].sum())
+        ctx.log(f"  {layer['id']} {iso3}: population in districts {covered:,.0f} of {inside_pop:,.0f} in the country "
+                f"({100 * covered / inside_pop:.2f} %); districts with no population: {int((st['pop_total'] == 0).sum())}")
+    return out
+
+
 def ratio_of_two_variables(layer: dict, ctx: Ctx) -> pd.Series:
     i = layer["inputs"]
     def col(name):
@@ -461,8 +496,9 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
     return g
 
 
-BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, ratio_of_two_variables, vector_length_by_class,
-                                         point_count, nearest_point_distance, nearest_class_distance, vector_overlay)}
+BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables,
+                                         vector_length_by_class, point_count, nearest_point_distance,
+                                         nearest_class_distance, vector_overlay)}
 assert set(BUILDER_FUNCS) == set(L.BUILDERS)
 
 

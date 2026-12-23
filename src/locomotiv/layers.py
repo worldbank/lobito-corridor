@@ -18,8 +18,8 @@ import yaml
 
 from . import config as cfg
 
-BUILDERS = ("raster_zonal_sum", "ratio_of_two_variables", "vector_length_by_class", "point_count",
-            "nearest_point_distance", "nearest_class_distance", "vector_overlay")
+BUILDERS = ("raster_zonal_sum", "travel_time_raster_zonal", "ratio_of_two_variables", "vector_length_by_class",
+            "point_count", "nearest_point_distance", "nearest_class_distance", "vector_overlay")
 KINDS = ("district_variable", "overlay")
 SCALES = ("linear", "log")
 FORMATS = ("integer", "decimal1", "decimal2", "usd", "percent")

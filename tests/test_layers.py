@@ -227,7 +227,11 @@ def test_district_variable_resolves(layer):
     t = pd.read_csv(f, encoding="utf-8-sig")
     assert layer["id"] in t.columns, f"{layer['id']} missing from {f}"
     assert len(t) == t.adm2_code.nunique() == 661
-    assert t[layer["id"]].notna().all() or layer["builder"] == "ratio_of_two_variables"
+    # Travel-time means are NaN where no population can reach a station (e.g. Cabinda, cut off by the
+    # no-border-crossing rule, so its share unreachable is 1.0).
+    allowed_nan = layer["builder"] == "ratio_of_two_variables" or layer["builder"] == "travel_time_raster_zonal" and \
+        layer["inputs"].get("stat") == "mean_min"
+    assert t[layer["id"]].notna().all() or allowed_nan
 
 
 @pytest.mark.parametrize("layer", OV, ids=[l["id"] for l in OV])
