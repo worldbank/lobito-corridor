@@ -1,7 +1,6 @@
 """Layer registry (layers/layers.yaml): schema, every entry resolves to data, the app loads every layer,
 drafts stay out of data/public/, and no public file contains an e-mail address."""
 from __future__ import annotations
-import html
 import importlib.util, json, re, shutil, tempfile
 from pathlib import Path
 
@@ -328,7 +327,7 @@ def test_app_loads_every_layer(monkeypatch, draft):
             layer = next(l for l in corridor_scenario(L.visible_layers(REG, "district_variable", draft))
                          if L.colour_key(l) == v)
             assert layer["units"] in legend and layer["vintage"] in legend and f"{layer['scale']} colour scale" in legend
-            assert html.escape(layer["label"]) in spec["layers"][0]["data"]["features"][0]["properties"]["tip"]
+            assert layer["label"] in spec["layers"][0]["data"]["features"][0]["properties"]["tip_body"]
 
 
 def test_app_hides_drafts_without_env(monkeypatch):

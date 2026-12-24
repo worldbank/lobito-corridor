@@ -67,6 +67,26 @@ def _deck_layers(at):
     return json.loads(at.get("deck_gl_json_chart")[0].proto.json)["layers"]
 
 
+def test_map_tooltip_is_html_and_surface_image_is_literal():
+    at = run("Map")
+    at.sidebar.checkbox(key="l_ov_travel_time_surface_with_proposed").check()
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    tooltip = json.loads(at.get("deck_gl_json_chart")[0].proto.tooltip)
+    assert "html" in tooltip and "text" not in tooltip
+    assert tooltip["html"] == "<b>{tip_title}</b><div style='white-space:pre-line'>{tip_body}</div>"
+    feats = next(l for l in _deck_layers(at) if l["id"] == "districts")["data"]["features"]
+    for f in feats:
+        assert set(f["properties"]) >= {"tip_title", "tip_body"}
+        assert all(v == "" or ("<" not in v and "&" not in v) for v in (f["properties"]["tip_title"],
+                                                                         f["properties"]["tip_body"]))
+    bitmaps = [l for l in _deck_layers(at) if l.get("@@type") == "BitmapLayer"]
+    assert bitmaps, "travel-time surface overlay should be drawn"
+    for layer in bitmaps:
+        assert layer["image"].startswith("data:image/png;base64,"), layer["image"][:30]
+        assert layer.get("pickable") is False
+
+
 def test_colour_is_radio_not_selectbox():
     at = run("Map")
     assert not any(s.key == "l_colour" for s in at.sidebar.selectbox)
@@ -92,13 +112,13 @@ def test_colour_choice_survives_railway_switch_and_travel_tooltip():
     assert not at.exception, [e.message for e in at.exception]
     assert at.sidebar.radio(key="l_colour").value == "tt_lcstation_min"    # same base id, other scenario
     districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
-    tips = [f["properties"]["tip"] for f in districts["data"]["features"]]
+    tips = [f["properties"]["tip_body"] for f in districts["data"]["features"]]
     assert any("No corridor station reachable within the country" in t for t in tips)   # Cabinda
     assert any(" days" in t for t in tips)                              # minutes over 1,440 shown in days
     at = run("Map")
     districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
-    tip = next(f["properties"]["tip"] for f in districts["data"]["features"]
-               if f["properties"]["tip"].startswith("<b>Kitwe</b>"))
+    tip = next(f["properties"]["tip_body"] for f in districts["data"]["features"]
+               if f["properties"]["tip_title"] == "Kitwe")
     by_id = L.by_id(REG)
     for layer_id in ("population", "population_density", "mines_count_usgs2021"):
         assert by_id[layer_id]["label"] in tip, layer_id
@@ -112,9 +132,9 @@ def test_mine_points_have_friendly_tooltip_and_sit_above_districts():
     at.run()
     ids = [l["id"] for l in _deck_layers(at)]
     assert ids.index("districts") < ids.index("overlay_mines_usgs2021") < ids.index("rail")
-    tip = next(l for l in _deck_layers(at) if l["id"] == "overlay_mines_usgs2021")["data"]["features"][0]["properties"]["tip"]
-    assert tip.startswith("<b>") and "FeatureUID" not in tip and "LocOpStat" not in tip
-    assert "Class:" in tip or "Commodity:" in tip
+    props = next(l for l in _deck_layers(at) if l["id"] == "overlay_mines_usgs2021")["data"]["features"][0]["properties"]
+    assert props["tip_title"] and "FeatureUID" not in props["tip_body"] and "LocOpStat" not in props["tip_body"]
+    assert "Class:" in props["tip_body"] or "Commodity:" in props["tip_body"]
 
 
 def test_station_symbols_stroked_and_coloured_by_status():
@@ -124,7 +144,7 @@ def test_station_symbols_stroked_and_coloured_by_status():
     fill = {}
     for f in layer["data"]["features"]:
         for status in ("Existing", "Proposed"):
-            if f"Status: {status}" in f["properties"]["tip"]:
+            if f"Status: {status}" in f["properties"]["tip_body"]:
                 fill.setdefault(status, f["properties"]["fill"])
     assert fill == {"Existing": [255, 255, 255, 255], "Proposed": [230, 120, 0, 255]}
 
@@ -135,12 +155,12 @@ def test_station_overlay_draws_above_rail_with_name_tooltip():
     ids = [l["id"] for l in layers]
     assert ids.index("rail") < ids.index("overlay_rail_stations")
     feats = next(l for l in layers if l["id"] == "overlay_rail_stations")["data"]["features"]
-    tips = [f["properties"]["tip"] for f in feats]
+    tips = [f["properties"]["tip_title"] for f in feats]
     name = next(f["properties"]["name"] for f in json.loads(
         (cfg.PUBLIC_DIR / "overlay_rail_stations.geojson").read_text(encoding="utf-8"))["features"]
         if (f["properties"].get("name") or "").strip())
-    assert any(t.startswith(f"<b>{name}</b>") for t in tips)
-    assert any(t.startswith("<b>(no name)</b>") for t in tips)      # blank names get a fallback label
+    assert name in tips
+    assert "(no name)" in tips                                      # blank names get a fallback label
 
 
 @pytest.mark.parametrize("filters", [
@@ -221,5 +241,6 @@ def test_gap_ratio_scope_radio_and_ranked_table():
 def test_district_tooltip_has_gap_lines_for_region_districts():
     at = run("Map")
     districts = next(l for l in _deck_layers(at) if l["id"] == "districts")
-    tips = [f["properties"]["tip"] for f in districts["data"]["features"] if "In selected region: yes" in f["properties"]["tip"]]
+    tips = [f["properties"]["tip_body"] for f in districts["data"]["features"]
+            if "In selected region: yes" in f["properties"]["tip_body"]]
     assert tips and all("Gap ratio: " in t and "Funding per person: " in t for t in tips)

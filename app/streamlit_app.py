@@ -146,7 +146,8 @@ def surface_layer(layer: dict) -> pdk.Layer:
     """Travel-time surface as a BitmapLayer: image from data/public, bounds (lon/lat) from its JSON sidecar."""
     path = str(overlay_path(layer))
     w, s, e, n = surface_meta(path)["bounds_lonlat"]
-    return pdk.Layer("BitmapLayer", id=f"overlay_{layer['id']}", image=surface_uri(path),
+    # pdk.types.String keeps the data URI literal; a bare string is parsed by deck.gl as an expression ("@@=...")
+    return pdk.Layer("BitmapLayer", id=f"overlay_{layer['id']}", image=pdk.types.String(surface_uri(path)),
                      bounds=[w, s, e, n], opacity=0.6, pickable=False)
 
 
@@ -451,6 +452,11 @@ def map_layers(districts: dict, selected: dict, buffer: dict, rail: dict, overla
     ]
 
 
+# Streamlit escapes each {placeholder} value, so features carry plain text in tip_title / tip_body only.
+TOOLTIP = {"html": "<b>{tip_title}</b><div style='white-space:pre-line'>{tip_body}</div>",
+           "style": {"fontSize": "12px"}}
+
+
 def overlay_layer(layer: dict) -> pdk.Layer:
     """A registry overlay as a GeoJsonLayer; widths and radii in pixels (literal strings via pdk.types.String)."""
     st_ = layer.get("style", {})
@@ -462,14 +468,13 @@ def overlay_layer(layer: dict) -> pdk.Layer:
         for f in gj["features"]:
             pr = f["properties"]
             name = str(pr.get("name") or "").strip() or "(no name)"
-            tip = [f"<b>{html.escape(name)}</b>{'  [DRAFT]' if not layer['publishable'] else ''}"]
+            body = []
             if labels:          # friendly labels, in registry order; only fields with a value
                 rows = [(lab, pr.get(raw)) for raw, lab in labels.items()]
             else:               # no tooltip_fields: every field, raw names (as before)
                 rows = [(k, v) for k, v in pr.items() if k not in ("name", "licence", "geometry")]
-            tip += [f"{html.escape(k)}: {html.escape(str(v))}" for k, v in rows
-                    if pd.notna(v) and v not in ("", "None", "nan")]
-            props = {"tip": "<br>".join(tip)}
+            body += [f"{k}: {v}" for k, v in rows if pd.notna(v) and v not in ("", "None", "nan")]
+            props = {"tip_title": name + ("" if layer["publishable"] else "  [DRAFT]"), "tip_body": "\n".join(body)}
             if cb:
                 props["fill"] = cb["colors"].get(str(pr.get(cb["field"])), cb["default"])
             feats.append({**f, "properties": props})
@@ -698,7 +703,7 @@ def page_map():
         series = values[var["id"]]
         scale = VarScale(series, var["scale"], var.get("palette", L.DEFAULT_PALETTE))
     feats, selected, gap_rows = [], [], []
-    # Registry variables shown in every district tooltip, plus the coloured one (once, in bold)
+    # Registry variables shown in every district tooltip, plus the coloured one (once)
     tip_vars = [l for l in dvars if l.get("tooltip") or L.colour_key(l) == colour_by]
     for f in base["features"]:
         p = f["properties"]
@@ -708,7 +713,7 @@ def page_map():
         sel = code in region
         ratio = gap_value("gap_ratio", code) if sel else None
         dist = p["dist_to_rail_existing_km" if network == "existing" else "dist_to_rail_km"]
-        tip = [f"<b>{html.escape(p['adm2_name'])}</b> ({html.escape(p['adm1_name'])}, {html.escape(p['country'])})"]
+        body = [f"{p['adm1_name']}, {p['country']}"]
         for l in tip_vars:
             x = values[l["id"]].get(code)
             if unreachable(values, l, code):
@@ -718,19 +723,17 @@ def page_map():
             elif l["units"] == "min" and x > 1440:
                 shown = f"{x / 1440:.1f} days"
             else:
-                shown = " ".join(s for s in (fmt_value(x, l["format"]), html.escape(l["units"])) if s)
-            text = f"{html.escape(l['label'])}{tag(l)}: {shown}"
-            tip.append(f"<b>{text}</b>" if L.colour_key(l) == colour_by else text)
-        funding = f"Allocated corridor funding: {fmt_usd(v)}"
-        tip.append(f"<b>{funding}</b>" if colour_by == "funding" else funding)
-        tip += [f"Activities (by municipality named in KoBo): {n}", f"Distance to rail: {dist:.0f} km",
-                f"In selected region: {'yes' if sel else 'no'}"]
+                shown = " ".join(s for s in (fmt_value(x, l["format"]), l["units"]) if s)
+            body.append(f"{l['label']}{tag(l)}: {shown}")
+        body.append(f"Allocated corridor funding: {fmt_usd(v)}")
+        body += [f"Activities (by municipality named in KoBo): {n}", f"Distance to rail: {dist:.0f} km",
+                 f"In selected region: {'yes' if sel else 'no'}"]
         if sel:
             fpp, shortfall = gap_value("funding_per_person_usd", code), gap_value("funding_shortfall_usd", code)
-            tip += [f"Funding per person: {'no data' if fpp is None else fmt_usd(fpp)}",
-                    f"Gap ratio: {'not rated' if ratio is None else f'{ratio:.2f}'}"
-                    + (f" ({GAP_SCOPES[gap_scope]})" if ratio is not None else ""),
-                    f"Funding shortfall: {'no data' if shortfall is None else fmt_usd(shortfall)}"]
+            body += [f"Funding per person: {'no data' if fpp is None else fmt_usd(fpp)}",
+                     f"Gap ratio: {'not rated' if ratio is None else f'{ratio:.2f}'}"
+                     + (f" ({GAP_SCOPES[gap_scope]})" if ratio is not None else ""),
+                     f"Funding shortfall: {'no data' if shortfall is None else fmt_usd(shortfall)}"]
         if gap_on:
             if not sel:
                 fill = GAP_OUTSIDE
@@ -744,7 +747,8 @@ def page_map():
             fill = scale.colour(series.get(code))
         else:
             fill = _fill(v, vmax)
-        feats.append({"type": "Feature", "geometry": f["geometry"], "properties": {"tip": "<br>".join(tip), "fill": fill}})
+        feats.append({"type": "Feature", "geometry": f["geometry"],
+                      "properties": {"tip_title": p["adm2_name"], "tip_body": "\n".join(body), "fill": fill}})
         if sel:
             selected.append({"type": "Feature", "geometry": f["geometry"], "properties": {}})
         if sel and ratio is not None:
@@ -760,7 +764,7 @@ def page_map():
                         top=[overlay_layer(l) for l in above_rail], surface=[surface_layer(l) for l in surfaces])
     st.pydeck_chart(CompactDeck(layers=layers, map_provider="carto", map_style="light",
                              initial_view_state=pdk.ViewState(latitude=-11.5, longitude=22.5, zoom=4.3),
-                             tooltip={"html": "{tip}", "style": {"fontSize": "12px"}}),
+                             tooltip=TOOLTIP),
                     width="stretch")
     if gap_on:
         gap_legend(gap_scope)
