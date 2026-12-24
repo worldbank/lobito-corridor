@@ -22,6 +22,14 @@ def corridor_scenario(layers):
     """The app's default network is 'corridor', which shows only the with_proposed travel-time scenario."""
     return [l for l in layers if (l.get("inputs") or {}).get("scenario") in (None, "with_proposed")]
 
+
+def pick_colour(at, key: str, theme: str):
+    """Colour options are grouped by theme: choose the theme first, then the option."""
+    at.sidebar.radio(key="l_theme").set_value(theme)
+    at.run()
+    at.sidebar.radio(key="l_colour").set_value(key)
+    at.run()
+
 APP = str(Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py")
 PAGES = ["Overview", "Funding", "Sector", "Activities", "Map", "Key Actions"]
 KPIS = [("Mapped activities", "mapped_activities"), ("Under implementation", "activities_under_implementation"),
@@ -90,13 +98,21 @@ def test_map_tooltip_is_html_and_surface_image_is_literal():
 def test_colour_is_radio_not_selectbox():
     at = run("Map")
     assert not any(s.key == "l_colour" for s in at.sidebar.selectbox)
-    radio = at.sidebar.radio(key="l_colour")
+    themes = list(at.sidebar.radio(key="l_theme").options)
+    assert {"Funding", "People", "Access", "Infrastructure", "Activity"} <= set(themes)
+    assert set(themes) <= {"Funding", "People", "Access", "Infrastructure", "Risk", "Activity"}
+    seen = []
+    for t in themes:
+        at.sidebar.radio(key="l_theme").set_value(t)
+        at.run()
+        seen += list(at.sidebar.radio(key="l_colour").options)
     dvars = corridor_scenario(L.layers(REG, "district_variable", publishable=True))
-    assert len(radio.options) == 2 + len(dvars)
-    assert "Allocated corridor funding" in radio.options and "Funding gap ratio" in radio.options
-    assert radio.options[2] == L.by_id(REG)["pop_share_lcstation_2h_with_proposed"]["label"]   # first travel option
-    radio.set_value("population")
+    assert len(seen) == 2 + len(dvars)
+    assert "Allocated corridor funding" in seen and "Funding gap ratio" in seen
+    at.sidebar.radio(key="l_theme").set_value("Access")
     at.run()
+    assert at.sidebar.radio(key="l_colour").options[0] == L.by_id(REG)["pop_share_lcstation_2h_with_proposed"]["label"]
+    pick_colour(at, "population", "People")
     assert not at.exception
     assert any(s.value == "Colour districts by" for s in at.sidebar.subheader)
     assert any(s.value == "Overlays" for s in at.sidebar.subheader)
@@ -104,10 +120,8 @@ def test_colour_is_radio_not_selectbox():
 
 def test_colour_choice_survives_railway_switch_and_travel_tooltip():
     at = run("Map")
-    at.sidebar.radio(key="l_colour").set_value("tt_lcstation_min")
-    at.run()
-    assert not at.exception, [e.message for e in at.exception]
-    at.radio(key="m_network").set_value("existing")
+    pick_colour(at, "tt_lcstation_min", "Access")
+
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     assert at.sidebar.radio(key="l_colour").value == "tt_lcstation_min"    # same base id, other scenario
@@ -224,8 +238,7 @@ def test_map_region_kpis_match_metric_layer(filters, radius):
 def test_gap_ratio_scope_radio_and_ranked_table():
     at = run("Map")
     assert not any(r.key == "m_gap_scope" for r in at.sidebar.radio)      # only when the gap ratio is coloured
-    at.sidebar.radio(key="l_colour").set_value("gap_ratio")
-    at.run()
+    pick_colour(at, "gap_ratio", "Funding")
     assert not at.exception, [e.message for e in at.exception]
     scope = at.sidebar.radio(key="m_gap_scope")
     assert list(scope.options) == ["the selected region", "each country"]

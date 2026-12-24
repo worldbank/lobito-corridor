@@ -19,7 +19,9 @@ import yaml
 from . import config as cfg
 
 BUILDERS = ("raster_zonal_sum", "travel_time_raster_zonal", "ratio_of_two_variables", "vector_length_by_class",
-            "point_count", "nearest_point_distance", "nearest_class_distance", "vector_overlay", "travel_time_surface")
+            "point_count", "nearest_point_distance", "nearest_class_distance", "vector_overlay", "travel_time_surface",
+            "building_zonal", "processed_district_column")
+THEMES = ("Funding", "People", "Access", "Infrastructure", "Risk", "Activity")   # district_variable `theme:` (app colour radio)
 SURFACE_BUILDER = "travel_time_surface"        # overlay drawn as a PNG (scripts/build_travel_time_overlay.py)
 SURFACE_SCENARIOS = ("existing", "with_proposed")
 KINDS = ("district_variable", "overlay")
@@ -85,6 +87,8 @@ def validate(reg: dict) -> list[str]:
             errs.append(f"{lid}: tooltip must be true or false")
         if l.get("tooltip") and l["kind"] != "district_variable":
             errs.append(f"{lid}: tooltip applies to district_variable layers only")
+        if l["kind"] == "district_variable" and l.get("theme") not in THEMES:
+            errs.append(f"{lid}: district_variable needs theme in {THEMES}")
         tf = l.get("tooltip_fields")
         if tf is not None and (not isinstance(tf, dict) or not all(isinstance(v, str) for v in tf.values())):
             errs.append(f"{lid}: tooltip_fields must map raw field names to label strings")

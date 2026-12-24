@@ -743,6 +743,64 @@ questions:
     user_filters: all
     caveats: ["National projects normally have every province selected in the form, so on the map their funding is spread over all districts of the country."]
 
+  - id: q_buildings_within_1h
+    theme: access
+    question: How many buildings lie within 1 hour of a Lobito Corridor station?
+    variants:
+      - Building exposure to the corridor
+    status: ready
+    slots: {}
+    answer:
+      metrics: [buildings_within_1h_district]
+      by: []
+      params: {}
+      view: kpi
+      template: "About {buildings_within_1h_district} footprint buildings are within 1 hour of a corridor station (modelled, GRUFS 2025, 100 m)."
+    user_filters: none
+    caveats:
+      - "Footprint counts depend on mapping coverage (Overture 2026-12-16.0). Modelled travel time, not observed; do not use for trip planning."
+      - "Buildings are assigned to a district by their centre point; the 1 h share is by cell, so the count is indicative."
+
+  - id: q_slowest_mobile
+    theme: access
+    question: Which districts have the slowest mobile internet?
+    variants:
+      - Mobile download speed by district
+    status: ready
+    slots: {}
+    answer:
+      metrics: [mobile_mbps_district]
+      by: [adm2_code]
+      params: {}
+      dropna: [mobile_mbps_district]
+      sort: {by: mobile_mbps_district, descending: false}
+      top_n: 15
+      view: table
+      template: "{top.adm2_name} ({top.country_label}) has the slowest mobile download: {top.mobile_mbps_district} Mbps."
+    user_filters: all
+    caveats:
+      - "Crowd-sourced Ookla tests (2026 Q3); reflects where people test, not coverage. Districts with fewer than 20 tests are not ranked."
+
+  - id: q_funding_vs_buildings
+    theme: gaps
+    question: Does funding per person track building density?
+    variants:
+      - Funding against built-up density
+    status: ready
+    slots: {radius_km: {default: 100, type: int}}
+    answer:
+      metrics: [funding_per_person_usd, buildings_per_km2_district]
+      by: [adm2_code]
+      params: {radius_km: "{radius_km}"}
+      dropna: [buildings_per_km2_district]
+      sort: {by: buildings_per_km2_district, descending: true}
+      top_n: 15
+      view: table
+      template: "{top.adm2_name} ({top.country_label}): {top.buildings_per_km2_district} buildings per km², funding {top.funding_per_person_usd} per person."
+    user_filters: all
+    caveats:
+      - "Footprint counts depend on mapping coverage; compare with population."
+
   - id: q_unmatched_locations
     theme: data_quality
     question: Which activities could not be placed in a district?

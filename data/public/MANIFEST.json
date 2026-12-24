@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 5837,
-      "sha256": "b46929eb6b6db52b7ecc196d06f9ae8c556257d4059a462da3800152781e13d9",
+      "bytes": 8142,
+      "sha256": "623e95339b05cc3b6553c22fd3bdc05be823d4f3c5c78fc748aac6a1b26dcb0f",
       "layer_ids": []
     },
     {
@@ -15,8 +15,8 @@
     },
     {
       "file": "adm2_layers.csv",
-      "bytes": 149642,
-      "sha256": "95500afb97bc6257ef598ffd21d4cecdc76a00be3492ec5ace2b189894479486",
+      "bytes": 202054,
+      "sha256": "58abe37ecd9cd2af4270123d2e3c4de947ffe2582d57a5cf54a74fa32526812b",
       "layer_ids": [
         "population",
         "population_density",
@@ -28,6 +28,17 @@
         "nearest_station_km",
         "grid_km_transmission",
         "nearest_substation_km",
+        "buildings",
+        "buildings_per_km2",
+        "builtup_share",
+        "bld_share_1h_lcstation_existing",
+        "bld_share_1h_lcstation_with_proposed",
+        "ookla_fixed_down_mbps",
+        "ookla_mobile_down_mbps",
+        "ookla_fixed_tests",
+        "ookla_mobile_tests",
+        "ookla_fixed_tiles",
+        "ookla_mobile_tiles",
         "tt_lcstation_min_existing",
         "tt_lcstation_min_with_proposed",
         "pop_share_lcstation_1h_existing",

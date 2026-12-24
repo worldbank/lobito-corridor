@@ -10,7 +10,11 @@
 #   id               column name in adm2_layers (district_variable) or overlay_<id>.geojson (overlay)
 #   kind             district_variable | overlay
 #   builder          raster_zonal_sum | ratio_of_two_variables | vector_length_by_class | point_count |
-#                    nearest_point_distance | nearest_class_distance | vector_overlay | travel_time_surface
+#                    nearest_point_distance | nearest_class_distance | vector_overlay | travel_time_surface |
+#                    building_zonal (stat: count | footprint_share | share_1h; share_1h needs scenario) |
+#                    processed_district_column (inputs: dataset, column; a district table from data/processed/)
+#   theme            district_variable only, required: Funding | People | Access | Infrastructure | Risk | Activity.
+#                    Groups the app's colour radio by theme.
 #                    travel_time_surface: overlay drawn as a PNG (hour bins) from the travel-time rasters, built by
 #                    scripts/build_travel_time_overlay.py; inputs: {scenario: existing | with_proposed}.
 #   units, format    format: integer | decimal1 | decimal2 | usd | percent
@@ -38,7 +42,7 @@
 #                    same id, name, type and lat/lon (6 dp) become one point with the commodities joined by ", ";
 #                    source_id = id + "-" + sha1(name|lat|lon|type)[:8], which must be unique.
 
-builders: [raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, nearest_class_distance, vector_overlay, travel_time_surface]
+builders: [raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables, vector_length_by_class, point_count, nearest_point_distance, nearest_class_distance, vector_overlay, travel_time_surface, building_zonal, processed_district_column]
 
 road_classes:
   major: &major_roads [motorway, motorway_link, trunk, trunk_link, primary, primary_link, secondary, secondary_link]
@@ -93,6 +97,16 @@ datasets:                   # inputs; paths relative to the repo root
     dir: data/processed/travel_time   # tt_lcstation_{scenario}_{iso3}_100m.tif and pop_{iso3}_100m.tif (git-ignored)
     countries: [AGO, COD, ZMB]        # each country on its own grid; no border crossing
     licence: "CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0"
+  buildings_grid:               # Overture buildings on the travel-time grid, written by scripts/build_buildings_grid.py
+    type: buildings_raster
+    dir: data/processed/buildings      # bld_count_{iso3}_100m.tif and bld_area_{iso3}_100m.tif (git-ignored)
+    tt_dir: data/processed/travel_time # travel-time rasters for the share within 1 h (same grid)
+    countries: [AGO, COD, ZMB]
+    licence: "ODbL 1.0 (Overture Maps Foundation; sources OSM, Google, Microsoft, Esri - see record licences)"
+  ookla_districts:              # Ookla 2026Q3 tiles aggregated to districts, written by scripts/build_ookla_districts.py
+    type: processed_table
+    path: data/processed/ookla/ookla_districts_2026Q3.parquet
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
   rail_stations:                # project team file; points outside the districts are kept in the overlay
     type: points_vector
     path: data/geospatial/lobito/LobitoCorridor_Stations.geojson
@@ -123,6 +137,7 @@ zone_totals:
 layers:
   # ---------------------------------------------------------------- population
   - id: population
+    theme: People
     label: Population (2025)
     kind: district_variable
     palette: OrRd
@@ -146,6 +161,7 @@ layers:
       https://data.worldpop.org/GIS/Population/Global_2015_2030/R2024B/ - same file naming, replace the three paths.
 
   - id: population_density
+    theme: People
     label: Population density (2025)
     kind: district_variable
     palette: OrRd
@@ -164,6 +180,7 @@ layers:
 
   # ---------------------------------------------------------------- roads (OpenStreetMap)
   - id: road_km_all
+    theme: Access
     label: Road length, all vehicle roads
     kind: district_variable
     palette: Greys
@@ -183,6 +200,7 @@ layers:
     publishable: true
 
   - id: road_density_all
+    theme: Access
     label: Road density, all vehicle roads
     kind: district_variable
     palette: Greys
@@ -199,6 +217,7 @@ layers:
     publishable: true
 
   - id: road_km_major
+    theme: Access
     label: Road length, major roads
     kind: district_variable
     palette: Greys
@@ -216,6 +235,7 @@ layers:
     publishable: true
 
   - id: road_density_major
+    theme: Access
     label: Road density, major roads
     kind: district_variable
     palette: Greys
@@ -252,6 +272,7 @@ layers:
 
   # ---------------------------------------------------------------- mines, USGS 2021 (publishable)
   - id: mines_count_usgs2021
+    theme: Activity
     label: Mines and quarries (USGS, 2018)
     kind: district_variable
     palette: YlOrBr
@@ -295,6 +316,7 @@ layers:
       LocOpStat: Status
       OperateNam: Operator
   - id: nearest_station_km
+    theme: Access
     label: Distance to nearest railway station (km)
     kind: district_variable
     palette: Purples
@@ -381,6 +403,7 @@ layers:
 
   # ---------------------------------------------------------------- electricity grid (Overture, OSM-derived)
   - id: grid_km_transmission
+    theme: Infrastructure
     label: High-voltage lines (>= 66 kV, OSM)
     kind: district_variable
     palette: YlGn
@@ -402,6 +425,7 @@ layers:
     publishable: true
 
   - id: grid_km_unknown_voltage
+    theme: Infrastructure
     label: Lines with no voltage tag (km, OSM)
     kind: district_variable
     palette: YlGn
@@ -421,6 +445,7 @@ layers:
     publishable: false
 
   - id: grid_km_distribution
+    theme: Infrastructure
     label: Distribution lines (km)
     kind: district_variable
     palette: YlGn
@@ -439,6 +464,7 @@ layers:
     publishable: false
 
   - id: nearest_substation_km
+    theme: Infrastructure
     label: Distance to nearest substation (km)
     kind: district_variable
     palette: YlGn
@@ -478,6 +504,227 @@ layers:
     publishable: true
     style: {line_color: [200, 60, 20, 200], line_width_px: 1.5}
 
+  - id: buildings
+    theme: Activity
+    label: Buildings
+    kind: district_variable
+    palette: OrRd
+    tooltip: true
+    builder: building_zonal
+    inputs: {dataset: buildings_grid, stat: count}
+    units: buildings
+    format: integer
+    scale: log
+    description: >-
+      Number of Overture building footprints whose centre falls in the district (100 m grid, cell centre rule).
+      Footprint counts depend on mapping coverage; compare with population.
+    licence: "ODbL 1.0 (Overture Maps Foundation; sources OSM, Google, Microsoft, Esri - see record licences)"
+    attribution: "Overture Maps Foundation, release 2026-12-16.0 (OSM, Google, Microsoft, Esri contributors)"
+    vintage: "Overture release 2026-12-16.0"
+    default_visible: false
+    publishable: true
+
+  - id: buildings_per_km2
+    theme: Activity
+    label: Buildings per km²
+    kind: district_variable
+    palette: OrRd
+    tooltip: true
+    builder: ratio_of_two_variables
+    inputs: {numerator: buildings, denominator: area_km2}
+    units: buildings per km²
+    format: decimal1
+    scale: log
+    description: >-
+      Buildings in the district divided by its area. Footprint counts depend on mapping coverage; compare with
+      population.
+    licence: "ODbL 1.0 (Overture Maps Foundation; sources OSM, Google, Microsoft, Esri - see record licences)"
+    attribution: "Overture Maps Foundation, release 2026-12-16.0 (OSM, Google, Microsoft, Esri contributors)"
+    vintage: "Overture release 2026-12-16.0; district boundaries WB GAD"
+    default_visible: false
+    publishable: true
+
+  - id: builtup_share
+    theme: Activity
+    label: Built-up share of district
+    kind: district_variable
+    palette: OrRd
+    tooltip: false
+    builder: building_zonal
+    inputs: {dataset: buildings_grid, stat: footprint_share}
+    units: "%"
+    format: percent
+    scale: linear
+    description: >-
+      Building footprint area divided by district area. Footprint counts depend on mapping coverage; compare with
+      population.
+    licence: "ODbL 1.0 (Overture Maps Foundation; sources OSM, Google, Microsoft, Esri - see record licences)"
+    attribution: "Overture Maps Foundation, release 2026-12-16.0 (OSM, Google, Microsoft, Esri contributors)"
+    vintage: "Overture release 2026-12-16.0"
+    default_visible: false
+    publishable: true
+
+  - id: bld_share_1h_lcstation_existing
+    theme: Activity
+    label: Buildings within 1 h of corridor station
+    kind: district_variable
+    palette: OrRd
+    tooltip: true
+    builder: building_zonal
+    inputs: {dataset: buildings_grid, scenario: existing, stat: share_1h}
+    units: "%"
+    format: percent
+    scale: linear
+    description: >-
+      Share of the district's buildings within 60 minutes of an existing Lobito Corridor station (GRUFS travel
+      time). Modelled; GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster again. Compare
+      districts; don't use for trip planning.
+    licence: "ODbL 1.0 (Overture); CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData)"
+    attribution: "Overture Maps Foundation, release 2026-12-16.0; travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0"
+    vintage: "Overture release 2026-12-16.0; GRUFS V1 friction; stations file received 2026"
+    default_visible: false
+    publishable: true
+
+  - id: bld_share_1h_lcstation_with_proposed
+    theme: Activity
+    label: Buildings within 1 h of corridor station
+    kind: district_variable
+    palette: OrRd
+    tooltip: true
+    builder: building_zonal
+    inputs: {dataset: buildings_grid, scenario: with_proposed, stat: share_1h}
+    units: "%"
+    format: percent
+    scale: linear
+    description: >-
+      As the existing-station share, with the proposed stations added as seeds. Modelled; GRUFS runs ~0.7-0.9x
+      Google driving times and our 100 m min grid ~12% faster again. Compare districts; don't use for trip planning.
+    licence: "ODbL 1.0 (Overture); CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData)"
+    attribution: "Overture Maps Foundation, release 2026-12-16.0; travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0"
+    vintage: "Overture release 2026-12-16.0; GRUFS V1 friction; stations file received 2026"
+    default_visible: false
+    publishable: true
+
+  - id: ookla_fixed_down_mbps
+    theme: Infrastructure
+    label: Fixed download speed
+    kind: district_variable
+    palette: YlGn
+    tooltip: true
+    builder: processed_district_column
+    inputs: {dataset: ookla_districts, column: ookla_fixed_down_mbps}
+    units: Mbps
+    format: decimal1
+    scale: linear
+    description: >-
+      Test-weighted mean download speed of fixed-broadband tests in the district, 2026 Q3. Districts with fewer than
+      20 tests are blank ("too few tests"). Crowd-sourced tests; reflects where people test, not coverage.
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
+    attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
+    vintage: "Ookla 2026 Q3"
+    default_visible: false
+    publishable: true
+
+  - id: ookla_mobile_down_mbps
+    theme: Infrastructure
+    label: Mobile download speed
+    kind: district_variable
+    palette: YlGn
+    tooltip: true
+    builder: processed_district_column
+    inputs: {dataset: ookla_districts, column: ookla_mobile_down_mbps}
+    units: Mbps
+    format: decimal1
+    scale: linear
+    description: >-
+      Test-weighted mean download speed of mobile tests in the district, 2026 Q3. Districts with fewer than 20 tests
+      are blank ("too few tests"). Crowd-sourced tests; reflects where people test, not coverage.
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
+    attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
+    vintage: "Ookla 2026 Q3"
+    default_visible: false
+    publishable: true
+
+  - id: ookla_fixed_tests
+    theme: Infrastructure
+    label: Fixed broadband tests
+    kind: district_variable
+    palette: YlGn
+    tooltip: false
+    builder: processed_district_column
+    inputs: {dataset: ookla_districts, column: ookla_fixed_tests}
+    units: tests
+    format: integer
+    scale: log
+    description: >-
+      Number of fixed-broadband speed tests in the district, 2026 Q3. Crowd-sourced tests; reflects where people
+      test, not coverage.
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
+    attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
+    vintage: "Ookla 2026 Q3"
+    default_visible: false
+    publishable: true
+
+  - id: ookla_mobile_tests
+    theme: Infrastructure
+    label: Mobile tests
+    kind: district_variable
+    palette: YlGn
+    tooltip: false
+    builder: processed_district_column
+    inputs: {dataset: ookla_districts, column: ookla_mobile_tests}
+    units: tests
+    format: integer
+    scale: log
+    description: >-
+      Number of mobile speed tests in the district, 2026 Q3. Crowd-sourced tests; reflects where people test, not
+      coverage.
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
+    attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
+    vintage: "Ookla 2026 Q3"
+    default_visible: false
+    publishable: true
+
+  - id: ookla_fixed_tiles
+    theme: Infrastructure
+    label: Fixed broadband tiles with tests
+    kind: district_variable
+    palette: YlGn
+    tooltip: false
+    builder: processed_district_column
+    inputs: {dataset: ookla_districts, column: ookla_fixed_tiles}
+    units: tiles
+    format: integer
+    scale: log
+    description: >-
+      Number of Ookla map tiles with fixed-broadband tests whose centre falls in the district, 2026 Q3. Crowd-sourced
+      tests; reflects where people test, not coverage.
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
+    attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
+    vintage: "Ookla 2026 Q3"
+    default_visible: false
+    publishable: true
+
+  - id: ookla_mobile_tiles
+    theme: Infrastructure
+    label: Mobile tiles with tests
+    kind: district_variable
+    palette: YlGn
+    tooltip: false
+    builder: processed_district_column
+    inputs: {dataset: ookla_districts, column: ookla_mobile_tiles}
+    units: tiles
+    format: integer
+    scale: log
+    description: >-
+      Number of Ookla map tiles with mobile tests whose centre falls in the district, 2026 Q3. Crowd-sourced tests;
+      reflects where people test, not coverage.
+    licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
+    attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
+    vintage: "Ookla 2026 Q3"
+    default_visible: false
+    publishable: true
+
   # ------------------------------------------- travel time to Lobito Corridor stations (GRUFS, 100 m)
   # Modelled, not observed. Friction from GRUFS V1 (CC BY-NC-SA 4.0); seeds are stations with LC_Station == 1.
   # "existing" = existing stations only; "with_proposed" = existing plus proposed. The app shows only the scenario
@@ -485,6 +732,7 @@ layers:
   # Caveat on every layer: "Modelled; GRUFS runs ~0.7-0.9x Google driving times and our 100 m min grid ~12% faster
   # again. Compare districts; don't use for trip planning."
   - id: tt_lcstation_min_existing
+    theme: Access
     label: Time to corridor station
     kind: district_variable
     palette: Purples
@@ -506,6 +754,7 @@ layers:
     publishable: true
 
   - id: tt_lcstation_min_with_proposed
+    theme: Access
     label: Time to corridor station
     kind: district_variable
     palette: Purples
@@ -527,6 +776,7 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_1h_existing
+    theme: Access
     label: Within 1 h
     kind: district_variable
     palette: Purples
@@ -547,6 +797,7 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_1h_with_proposed
+    theme: Access
     label: Within 1 h
     kind: district_variable
     palette: Purples
@@ -567,6 +818,7 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_2h_existing
+    theme: Access
     label: Within 2 h
     kind: district_variable
     palette: Purples
@@ -587,6 +839,7 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_2h_with_proposed
+    theme: Access
     label: Within 2 h
     kind: district_variable
     palette: Purples
@@ -607,6 +860,7 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_unreach_existing
+    theme: Access
     label: No walking path to corridor station
     kind: district_variable
     palette: Purples
@@ -627,6 +881,7 @@ layers:
     publishable: true
 
   - id: pop_share_lcstation_unreach_with_proposed
+    theme: Access
     label: No walking path to corridor station
     kind: district_variable
     palette: Purples

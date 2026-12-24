@@ -664,9 +664,18 @@ def page_map():
     ovls = [l for l in L.visible_layers(reg, "overlay") if overlay_path(l) is not None and scenario_ok(l, network)]
     tag = lambda l: "" if l["publishable"] else "  [DRAFT]"
     st.sidebar.subheader("Colour districts by")
-    # one key for both railway networks: a travel-time choice survives switching the railway radio
-    colour_by = st.sidebar.radio("Colour districts by", ["funding", "gap_ratio"] + list(by_key),
-                                 key="l_colour", label_visibility="collapsed",
+    # colour options grouped by theme; keys are base ids (no scenario suffix), so a choice survives the railway radio
+    options = {"Funding": ["funding", "gap_ratio"]}
+    for k in by_key:
+        options.setdefault(by_key[k]["theme"], []).append(k)
+    themes = [t for t in L.THEMES if t in options]
+    current = st.session_state.get("l_colour", "funding")
+    theme_now = by_key[current]["theme"] if current in by_key else "Funding"
+    theme = st.sidebar.radio("Theme", themes, index=themes.index(theme_now), key="l_theme")
+    choices = options[theme]
+    if st.session_state.get("l_colour") not in choices:
+        st.session_state["l_colour"] = choices[0]              # new theme: first option of that theme
+    colour_by = st.sidebar.radio("Colour districts by", choices, key="l_colour", label_visibility="collapsed",
                                  format_func=lambda k: "Allocated corridor funding" if k == "funding"
                                  else "Funding gap ratio" if k == "gap_ratio"
                                  else by_key[k]["label"] + tag(by_key[k]))
@@ -719,7 +728,7 @@ def page_map():
             if unreachable(values, l, code):
                 shown = "No corridor station reachable within the country"
             elif x is None or pd.isna(x):
-                shown = "no data"
+                shown = "too few tests" if l["id"].startswith("ookla_") and l["id"].endswith("_mbps") else "no data"
             elif l["units"] == "min" and x > 1440:
                 shown = f"{x / 1440:.1f} days"
             else:

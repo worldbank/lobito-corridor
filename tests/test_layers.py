@@ -14,6 +14,14 @@ APP = str(ROOT / "app" / "streamlit_app.py")
 REG = L.load_registry()
 
 
+def pick_colour(at, key: str, theme: str):
+    """Colour options are grouped by theme: choose the theme first, then the option."""
+    at.sidebar.radio(key="l_theme").set_value(theme)
+    at.run()
+    at.sidebar.radio(key="l_colour").set_value(key)
+    at.run()
+
+
 def corridor_scenario(layers):
     """The app's default network is 'corridor', which shows only the with_proposed travel-time scenario."""
     return [l for l in layers if (l.get("inputs") or {}).get("scenario") in (None, "with_proposed")]
@@ -128,8 +136,7 @@ def test_app_palettes_match_registry():
 
 def test_population_legend_uses_orrd(monkeypatch):
     at = _map(monkeypatch, draft=False)
-    at.sidebar.radio(key="l_colour").set_value("population")
-    at.run()
+    pick_colour(at, "population", "People")
     assert not at.exception, [e.message for e in at.exception]
     html = " ".join(m.value for m in at.markdown)
     assert "rgb(254,240,217)" in html and "rgb(179,0,0)" in html   # OrRd light and dark ends
@@ -233,8 +240,9 @@ def test_district_variable_resolves(layer):
     assert len(t) == t.adm2_code.nunique() == 661
     # Travel-time means are NaN where no population can reach a station (e.g. Cabinda, cut off by the
     # no-border-crossing rule, so its share unreachable is 1.0).
-    allowed_nan = layer["builder"] == "ratio_of_two_variables" or layer["builder"] == "travel_time_raster_zonal" and \
-        layer["inputs"].get("stat") == "mean_min"
+    allowed_nan = (layer["builder"] == "ratio_of_two_variables"
+                   or layer["builder"] == "travel_time_raster_zonal" and layer["inputs"].get("stat") == "mean_min"
+                   or layer["id"].endswith("_down_mbps"))          # Ookla speeds are blank below 20 tests
     assert t[layer["id"]].notna().all() or allowed_nan
 
 
@@ -300,11 +308,11 @@ def _map(monkeypatch, draft: bool):
 @pytest.mark.parametrize("draft", [False, True])
 def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
-    values = ["funding", "gap_ratio"] + [L.colour_key(l) for l in corridor_scenario(L.visible_layers(REG, "district_variable", draft))]
-    assert len(at.sidebar.radio(key="l_colour").options) == len(values)
+    layers = corridor_scenario(L.visible_layers(REG, "district_variable", draft))
+    values = {"funding": "Funding", "gap_ratio": "Funding", **{L.colour_key(l): l["theme"] for l in layers}}
     overlays = corridor_scenario(L.visible_layers(REG, "overlay", draft))
-    for v in values:
-        at.sidebar.radio(key="l_colour").set_value(v)
+    for v, theme in values.items():
+        pick_colour(at, v, theme)
         for l in overlays:
             at.sidebar.checkbox(key=f"l_ov_{l['id']}").check()
         at.run()
@@ -354,8 +362,7 @@ def test_app_shows_draft_badge_with_env(monkeypatch, tmp_path):
     try:
         at = _map(monkeypatch, draft=True)
         assert any(L.DRAFT_BADGE in e.value for e in at.sidebar.error)
-        at.sidebar.radio(key="l_colour").set_value("test_draft_var")
-        at.run()
+        pick_colour(at, "test_draft_var", "People")
         assert any(L.DRAFT_BADGE in e.value for e in at.error)          # badge on the map page too
         assert any(L.DRAFT_BADGE in m.value for m in at.markdown)       # and in the legend
     finally:

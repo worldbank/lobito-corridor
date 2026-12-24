@@ -370,6 +370,69 @@ def travel_time_raster_zonal(layer: dict, ctx: Ctx) -> pd.Series:
     return out
 
 
+def building_zonal(layer: dict, ctx: Ctx) -> pd.Series:
+    """Building statistics of districts from the buildings rasters (scripts/build_buildings_grid.py) on the
+    travel-time grid. stat: count (buildings), footprint_share (footprint m2 / district m2), or share_1h
+    (share of the district's buildings within 60 min of a station; needs `scenario`). Cell centre rule."""
+    import rasterio
+    from rasterio import features
+    from . import travel_time as T
+    i = layer["inputs"]
+    ds = ctx.ds(i["dataset"])
+    out = pd.Series(np.nan, index=ctx.base.adm2_code, name=layer["id"])
+    for iso3 in ds["countries"]:
+        sub = ctx.base[ctx.base.iso3 == iso3].reset_index(drop=True)
+        cnt_path = _path(ds["dir"]) / f"bld_count_{iso3}_100m.tif"
+        area_path = _path(ds["dir"]) / f"bld_area_{iso3}_100m.tif"
+        if i["stat"] == "share_1h":
+            tt_path = _path(ds["tt_dir"]) / f"tt_lcstation_{i['scenario']}_{iso3}_100m.tif"
+            if not tt_path.exists():
+                ctx.log(f"  {layer['id']} {iso3}: no travel-time raster for scenario {i['scenario']!r}; NaN")
+                continue
+        with rasterio.open(cnt_path) as r:
+            cnt, transform, shape = r.read(1).astype(np.float64), r.transform, r.shape
+        with rasterio.open(area_path) as r:
+            assert r.shape == shape and r.transform == transform, f"{area_path.name} is not on the grid"
+            area = r.read(1).astype(np.float64)
+        geoms = sub.to_crs(T.LAEA).geometry
+        codes = features.rasterize(((g, k) for k, g in enumerate(geoms)), out_shape=shape, transform=transform,
+                                   fill=-1, dtype="int32")
+        ok = codes >= 0
+        c = codes[ok]
+        n = len(sub)
+        total = np.bincount(c, weights=cnt[ok], minlength=n)
+        if i["stat"] == "count":
+            vals = total
+        elif i["stat"] == "footprint_share":
+            footprint = np.bincount(c, weights=area[ok], minlength=n)
+            vals = footprint / (sub.area_km2.values * 1e6)
+        elif i["stat"] == "share_1h":
+            with rasterio.open(tt_path) as r:
+                assert r.shape == shape and r.transform == transform, f"{tt_path.name} is off the grid"
+                tt = r.read(1)[ok]
+            within = np.bincount(c[(tt >= 0) & (tt <= 60)], weights=cnt[ok][(tt >= 0) & (tt <= 60)], minlength=n)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                vals = np.where(total > 0, within / total, np.nan)
+        else:
+            raise ValueError(f"unknown building stat {i['stat']!r}")
+        out.loc[sub.adm2_code.values] = vals
+        ctx.log(f"  {layer['id']} {iso3}: {int(total.sum()):,} buildings in districts; "
+                f"districts with no buildings: {int((total == 0).sum())}")
+    return out
+
+
+def processed_district_column(layer: dict, ctx: Ctx) -> pd.Series:
+    """One column of a district table written by a processing script into data/processed/ (e.g. Ookla speeds).
+    inputs: {dataset, column}; the dataset's `path` is a parquet keyed by adm2_code. Districts missing from the
+    table are NaN."""
+    i = layer["inputs"]
+    ds = ctx.ds(i["dataset"])
+    table = pd.read_parquet(_path(ds["path"])).set_index("adm2_code")
+    out = table[i["column"]].reindex(ctx.base.adm2_code).rename(layer["id"])
+    ctx.log(f"  {layer['id']}: {int(out.notna().sum())} districts with values, from {ds['path']}")
+    return out
+
+
 def ratio_of_two_variables(layer: dict, ctx: Ctx) -> pd.Series:
     i = layer["inputs"]
     def col(name):
@@ -497,7 +560,8 @@ def vector_overlay(layer: dict, ctx: Ctx) -> gpd.GeoDataFrame:
 
 BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, travel_time_raster_zonal, ratio_of_two_variables,
                                          vector_length_by_class, point_count, nearest_point_distance,
-                                         nearest_class_distance, vector_overlay)}
+                                         nearest_class_distance, vector_overlay, building_zonal,
+                                         processed_district_column)}
 assert set(BUILDER_FUNCS) | {L.SURFACE_BUILDER} == set(L.BUILDERS)  # surfaces are PNGs, built by build_travel_time_overlay.py
 
 

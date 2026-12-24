@@ -85,6 +85,18 @@ fragments:                                  # reusable SQL, written {{name}} ins
     COALESCE((SELECT CASE WHEN :network = 'existing' THEN v.pop_share_lcstation_2h_existing
                           ELSE v.pop_share_lcstation_2h_with_proposed END
               FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  # buildings (Overture, adm2_layers) and Ookla 2026 Q3 speeds; the 1 h share follows the railway scenario
+  d_buildings: COALESCE((SELECT v.buildings FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  d_bld_per_km2: (SELECT v.buildings_per_km2 FROM adm2_layers v WHERE v.adm2_code = d.adm2_code)
+  d_bld_1h: >-
+    (SELECT CASE WHEN :network = 'existing' THEN v.bld_share_1h_lcstation_existing
+                 ELSE v.bld_share_1h_lcstation_with_proposed END
+     FROM adm2_layers v WHERE v.adm2_code = d.adm2_code)
+  d_bld_1h_n: >-
+    COALESCE((SELECT v.buildings * CASE WHEN :network = 'existing' THEN v.bld_share_1h_lcstation_existing
+                                        ELSE v.bld_share_1h_lcstation_with_proposed END
+              FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
+  d_mobile_mbps: (SELECT v.ookla_mobile_down_mbps FROM adm2_layers v WHERE v.adm2_code = d.adm2_code)
 
 metrics:
   mapped_activities:
@@ -315,6 +327,69 @@ metrics:
       Population-weighted mean minutes over the reachable cells of the district, by road/track walking from the
       nearest station (GRUFS friction, 100 m). Modelled: compare districts, do not use for trip planning.
       Blank for Cabinda (no border crossing in the model).
+
+  # ---- buildings and internet speed (district grain; adm2_layers, see layers.yaml) --------------------------------
+  buildings_within_1h_district:
+    label: Buildings within 1 h of a corridor station (count, districts)
+    grain: district
+    params: {network: {default: corridor, choices: [corridor, existing]}}
+    requires:
+      - table: adm2_layers
+        column: bld_share_1h_lcstation_existing
+        message: needs the building district fields (scripts/build_buildings_grid.py, then build_layers.py and the bundle).
+    sql: SUM({{d_bld_1h_n}})
+    dax: >-
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      RETURN IF ( Existing, SUMX ( adm2_layers, adm2_layers[buildings] * adm2_layers[bld_share_1h_lcstation_existing] ),
+                  SUMX ( adm2_layers, adm2_layers[buildings] * adm2_layers[bld_share_1h_lcstation_with_proposed] ) )
+    format: integer
+    note: >-
+      Footprint buildings (Overture 2026-12-16.0) whose centre is within 60 min of a corridor station on the GRUFS
+      model, summed over the districts. Footprint counts depend on mapping coverage; compare with population.
+
+  buildings_per_km2_district:
+    label: Buildings per km², district
+    grain: district
+    requires_by: [adm2_code]
+    requires:
+      - table: adm2_layers
+        column: buildings_per_km2
+        message: needs the building district fields (scripts/build_buildings_grid.py, then build_layers.py and the bundle).
+    sql: MAX({{d_bld_per_km2}})
+    dax: "RETURN MAX ( adm2_layers[buildings_per_km2] )"
+    format: integer
+    note: Overture footprint buildings per km² of district area. Footprint counts depend on mapping coverage.
+
+  bld_1h_share_district:
+    label: Buildings within 1 h of a corridor station, district (share)
+    grain: district
+    requires_by: [adm2_code]
+    params: {network: {default: corridor, choices: [corridor, existing]}}
+    requires:
+      - table: adm2_layers
+        column: bld_share_1h_lcstation_existing
+        message: needs the building district fields (scripts/build_buildings_grid.py, then build_layers.py and the bundle).
+    sql: MAX({{d_bld_1h}})
+    dax: >-
+      VAR Existing = SELECTEDVALUE ( 'Rail network'[Network], "corridor" ) = "existing"
+      RETURN IF ( Existing, MAX ( adm2_layers[bld_share_1h_lcstation_existing] ), MAX ( adm2_layers[bld_share_1h_lcstation_with_proposed] ) )
+    format: percent
+    note: Share of the district's footprint buildings within 60 min of a corridor station (GRUFS, 100 m grid).
+
+  mobile_mbps_district:
+    label: Mobile download speed, district (Mbps, 2026 Q3)
+    grain: district
+    requires_by: [adm2_code]
+    requires:
+      - table: adm2_layers
+        column: ookla_mobile_down_mbps
+        message: needs the Ookla district fields (scripts/build_ookla_districts.py, then build_layers.py and the bundle).
+    sql: MAX({{d_mobile_mbps}})
+    dax: "RETURN MAX ( adm2_layers[ookla_mobile_down_mbps] )"
+    format: decimal1
+    note: >-
+      Test-weighted mean download speed of Ookla mobile tests in the district. Blank where a district has fewer than
+      20 tests ("too few tests"). Crowd-sourced tests; reflects where people test, not coverage.
 
   pop_over_2h_within_radius:
     label: People more than 2 h from a corridor station, districts touching the zone (people, modelled)
