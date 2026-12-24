@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 8142,
-      "sha256": "623e95339b05cc3b6553c22fd3bdc05be823d4f3c5c78fc748aac6a1b26dcb0f",
+      "bytes": 8256,
+      "sha256": "25305dfce0530d275321aef8cecfbeba982e4dc8381daec384f3070f1e45732e",
       "layer_ids": []
     },
     {
@@ -15,8 +15,8 @@
     },
     {
       "file": "adm2_layers.csv",
-      "bytes": 202054,
-      "sha256": "58abe37ecd9cd2af4270123d2e3c4de947ffe2582d57a5cf54a74fa32526812b",
+      "bytes": 204403,
+      "sha256": "94f474590d4008f7a879e2369fea7e6e1c14c0cf55f33d7b18d5143ffeec79b3",
       "layer_ids": [
         "population",
         "population_density",
@@ -57,12 +57,13 @@
     },
     {
       "file": "adm2_zone_totals.csv",
-      "bytes": 307568,
-      "sha256": "45814ba7e709737a48c264acf88b7316ab5fda204c415a16bbc6f65ff89d4887",
+      "bytes": 341475,
+      "sha256": "25064abeadb3d4fe7371ecb44568cd5939987d7e540dc429f866c7a0b288224e",
       "layer_ids": [
         "population",
         "road_km_major",
-        "road_km_all"
+        "road_km_all",
+        "buildings"
       ]
     },
     {

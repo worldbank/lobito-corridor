@@ -779,7 +779,7 @@ questions:
       template: "{top.adm2_name} ({top.country_label}) has the slowest mobile download: {top.mobile_mbps_district} Mbps."
     user_filters: all
     caveats:
-      - "Crowd-sourced Ookla tests (2026 Q3); reflects where people test, not coverage. Districts with fewer than 20 tests are not ranked."
+      - "Crowd-sourced Ookla tests (last 4 quarters to 2026 Q3); reflects where people test, not coverage. Districts with fewer than 20 tests are not ranked."
 
   - id: q_funding_vs_buildings
     theme: gaps

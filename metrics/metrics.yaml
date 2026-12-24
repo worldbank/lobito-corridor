@@ -64,6 +64,7 @@ fragments:                                  # reusable SQL, written {{name}} ins
               WHERE l.adm2_code = d.adm2_code AND {{activity_filter}}), 0)
   # district value restricted to the selected region (0 outside it)
   r_population: CASE WHEN {{in_region}} THEN {{d_population}} ELSE 0 END
+  r_buildings: CASE WHEN {{in_region}} THEN {{d_buildings}} ELSE 0 END
   r_area_km2: CASE WHEN {{in_region}} THEN d.area_km2 ELSE 0 END
   r_funding: CASE WHEN {{in_region}} THEN {{d_funding}} ELSE 0 END
   # exact part of district d inside the rail buffer of radius :radius_km, network :network (adm2_zone_totals)
@@ -76,6 +77,9 @@ fragments:                                  # reusable SQL, written {{name}} ins
   z_road_km_all: >-
     COALESCE((SELECT z.road_km_all FROM adm2_zone_totals z
               WHERE z.adm2_code = d.adm2_code AND z.network = :network AND z.radius_km = :radius_km), 0)
+  z_buildings: >-
+    COALESCE((SELECT z.buildings FROM adm2_zone_totals z
+              WHERE z.adm2_code = d.adm2_code AND z.network = :network AND z.radius_km = :radius_km), 0)
   # travel time to the nearest corridor station (GRUFS, adm2_layers). :network existing -> _existing columns,
   # otherwise (corridor) -> _with_proposed. d_tt_min is NULL for districts cut off by the no-border rule (Cabinda).
   d_tt_min: >-
@@ -85,7 +89,7 @@ fragments:                                  # reusable SQL, written {{name}} ins
     COALESCE((SELECT CASE WHEN :network = 'existing' THEN v.pop_share_lcstation_2h_existing
                           ELSE v.pop_share_lcstation_2h_with_proposed END
               FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
-  # buildings (Overture, adm2_layers) and Ookla 2026 Q3 speeds; the 1 h share follows the railway scenario
+  # buildings (Overture, adm2_layers) and Ookla speeds (last 4 quarters to 2026 Q3); the 1 h share follows the railway scenario
   d_buildings: COALESCE((SELECT v.buildings FROM adm2_layers v WHERE v.adm2_code = d.adm2_code), 0)
   d_bld_per_km2: (SELECT v.buildings_per_km2 FROM adm2_layers v WHERE v.adm2_code = d.adm2_code)
   d_bld_1h: >-
@@ -259,6 +263,25 @@ metrics:
       province only. Power BI: activity slicers must not cross-filter dim_adm2; the place slicers are read with
       FILTERS() and applied to dim_adm2[country_label] / [province_label].
 
+  buildings_within_radius:
+    label: Buildings, districts touching the zone
+    grain: district
+    params: *region_params
+    requires:
+      - *region_dist_require
+      - table: adm2_layers
+        column: buildings
+        message: needs the building district layers (scripts/build_buildings_grid.py, then build_layers.py and the bundle).
+    checks: *region_checks
+    sql: SUM({{r_buildings}})
+    dax: "<VARs and Districts as in population_within_radius> RETURN CALCULATE ( SUM ( adm2_layers[buildings] ), Districts )"
+    format: integer
+    note: >-
+      Overture building footprints (centre inside the district, 100 m grid) of the districts selected by the rule: with
+      the default rule (any part within R km) these are the districts touching the zone, so the total includes the
+      buildings of those districts outside the zone (see buildings_in_zone for the exact zone total). Footprint counts
+      depend on mapping coverage. Same filters as population_within_radius. Group by country or province only.
+
   road_km_major_within_radius:
     label: Major roads, districts touching the zone (km)
     grain: district
@@ -377,7 +400,7 @@ metrics:
     note: Share of the district's footprint buildings within 60 min of a corridor station (GRUFS, 100 m grid).
 
   mobile_mbps_district:
-    label: Mobile download speed, district (Mbps, 2026 Q3)
+    label: Mobile download speed, district (Mbps, last 4 quarters to 2026 Q3)
     grain: district
     requires_by: [adm2_code]
     requires:
@@ -664,6 +687,32 @@ metrics:
       district clipped to the buffer, raster cells counted when their centre is inside (as for the district totals).
       No selection rule: the zone itself. Place filters select districts; activity filters do not change it.
       Power BI: relationship adm2_zone_totals[adm2_code] *-1 dim_adm2[adm2_code].
+
+  buildings_in_zone:
+    label: Buildings inside the zone (exact, count)
+    grain: district
+    params: *zone_params
+    requires:
+      - table: adm2_zone_totals
+        column: buildings
+        message: needs adm2_zone_totals with buildings (scripts/build_layers.py, then the bundle).
+    checks: *zone_checks
+    sql: SUM({{z_buildings}})
+    dax: >-
+      VAR R = SELECTEDVALUE ( 'Radius km'[Radius km], 100 )
+      VAR Net = SELECTEDVALUE ( 'Rail network'[Network], "corridor" )
+      VAR Places = FILTER ( dim_adm2,
+          ( NOT ISFILTERED ( dim_activity[country] ) || dim_adm2[country_label] IN FILTERS ( dim_activity[country] ) )
+          && ( NOT ISFILTERED ( bridge_activity_province[province_clean] )
+               || dim_adm2[province_label] IN FILTERS ( bridge_activity_province[province_clean] ) ) )
+      RETURN CALCULATE ( SUM ( adm2_zone_totals[buildings] ), Places,
+                         adm2_zone_totals[radius_km] = R, adm2_zone_totals[network] = Net )
+    format: integer
+    note: >-
+      Overture building footprints whose centre lies inside the rail buffer of R km (rail_buffers[_existing]) within
+      Angola, DRC and Zambia, counted per district piece on the 100 m grid (cell centre rule). No selection rule: the
+      zone itself. Footprint counts depend on mapping coverage. Power BI: relationship adm2_zone_totals[adm2_code]
+      *-1 dim_adm2[adm2_code].
 
   road_km_major_in_zone:
     label: Major roads inside the zone (exact, km)

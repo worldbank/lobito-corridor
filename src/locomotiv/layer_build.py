@@ -585,6 +585,7 @@ def zone_totals(ctx: Ctx) -> pd.DataFrame:
     """Exact totals of registry variables inside each railway buffer, per district piece (registry zone_totals).
     Rows: adm2_code, network, radius_km, <layer ids> (districts that intersect the buffer only).
     raster_zonal_sum layers: zonal sum over district ∩ buffer, cell centre rule (all_touched=False) as for districts.
+    building_zonal (stat: count) layers: the same on the building count rasters (zonal sum = buildings).
     vector_length_by_class layers: line pieces (lines cut at district borders) cut again at the buffer edge, LAEA."""
     import rasterio
     from rasterstats import zonal_stats
@@ -608,11 +609,17 @@ def zone_totals(ctx: Ctx) -> pd.DataFrame:
     out = {k: p[["adm2_code"]].assign(network=k[0], radius_km=k[1]).reset_index(drop=True) for k, p in pieces.items()}
     for lay in lays:
         t0 = time.time()
-        if lay["builder"] == "raster_zonal_sum":
+        if lay["builder"] in ("raster_zonal_sum", "building_zonal"):
             ds = ctx.ds(lay["inputs"]["dataset"])
+            if lay["builder"] == "raster_zonal_sum":
+                paths = ds["paths"]
+            else:                                                         # building counts per cell: zonal sum = count
+                if lay["inputs"].get("stat") != "count":
+                    raise ValueError(f"zone_totals: {lay['id']} needs stat: count")
+                paths = {iso3: f"{ds['dir']}/bld_count_{iso3}_100m.tif" for iso3 in ds["countries"]}
             for k, p in pieces.items():
                 vals = pd.Series(np.nan, index=p.index)
-                for iso3, path in ds["paths"].items():
+                for iso3, path in paths.items():
                     sub = p[p.iso3 == iso3]
                     if not len(sub):
                         continue

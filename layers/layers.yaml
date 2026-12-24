@@ -103,9 +103,9 @@ datasets:                   # inputs; paths relative to the repo root
     tt_dir: data/processed/travel_time # travel-time rasters for the share within 1 h (same grid)
     countries: [AGO, COD, ZMB]
     licence: "ODbL 1.0 (Overture Maps Foundation; sources OSM, Google, Microsoft, Esri - see record licences)"
-  ookla_districts:              # Ookla 2026Q3 tiles aggregated to districts, written by scripts/build_ookla_districts.py
+  ookla_districts:              # Ookla tiles (2022Q4-2026Q3, pooled) aggregated to districts, written by scripts/build_ookla_districts.py
     type: processed_table
-    path: data/processed/ookla/ookla_districts_2026Q3.parquet
+    path: data/processed/ookla/ookla_districts_pooled.parquet
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
   rail_stations:                # project team file; points outside the districts are kept in the overlay
     type: points_vector
@@ -131,7 +131,7 @@ datasets:                   # inputs; paths relative to the repo root
 # Written per district piece to data/processed/adm2_zone_totals.parquet (adm2_code, network, radius_km, <layer>...);
 # published as adm2_zone_totals.csv with the columns of publishable layers only.
 zone_totals:
-  layers: [population, road_km_major, road_km_all]
+  layers: [population, road_km_major, road_km_all, buildings]
   networks: {corridor: rail_buffers, existing: rail_buffers_existing}
 
 layers:
@@ -617,11 +617,12 @@ layers:
     format: decimal1
     scale: linear
     description: >-
-      Test-weighted mean download speed of fixed-broadband tests in the district, 2026 Q3. Districts with fewer than
-      20 tests are blank ("too few tests"). Crowd-sourced tests; reflects where people test, not coverage.
+      Test-weighted mean download speed of fixed-broadband tests in the district, pooled over the last 4 quarters to
+      2026 Q3 (no 2025 quarter in the source). Districts with fewer than 20 pooled tests are blank ("too few tests").
+      Crowd-sourced tests; reflects where people test, not coverage.
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
     attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
-    vintage: "Ookla 2026 Q3"
+    vintage: "Ookla last 4 quarters to 2026 Q3"
     default_visible: false
     publishable: true
 
@@ -637,11 +638,12 @@ layers:
     format: decimal1
     scale: linear
     description: >-
-      Test-weighted mean download speed of mobile tests in the district, 2026 Q3. Districts with fewer than 20 tests
-      are blank ("too few tests"). Crowd-sourced tests; reflects where people test, not coverage.
+      Test-weighted mean download speed of mobile tests in the district, pooled over the last 4 quarters to 2026 Q3
+      (no 2025 quarter in the source). Districts with fewer than 20 pooled tests are blank ("too few tests").
+      Crowd-sourced tests; reflects where people test, not coverage.
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
     attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
-    vintage: "Ookla 2026 Q3"
+    vintage: "Ookla last 4 quarters to 2026 Q3"
     default_visible: false
     publishable: true
 
@@ -657,11 +659,11 @@ layers:
     format: integer
     scale: log
     description: >-
-      Number of fixed-broadband speed tests in the district, 2026 Q3. Crowd-sourced tests; reflects where people
-      test, not coverage.
+      Number of fixed-broadband speed tests in the district, summed over the last 4 quarters to 2026 Q3. Crowd-sourced
+      tests; reflects where people test, not coverage.
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
     attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
-    vintage: "Ookla 2026 Q3"
+    vintage: "Ookla last 4 quarters to 2026 Q3"
     default_visible: false
     publishable: true
 
@@ -677,11 +679,11 @@ layers:
     format: integer
     scale: log
     description: >-
-      Number of mobile speed tests in the district, 2026 Q3. Crowd-sourced tests; reflects where people test, not
-      coverage.
+      Number of mobile speed tests in the district, summed over the last 4 quarters to 2026 Q3. Crowd-sourced tests;
+      reflects where people test, not coverage.
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
     attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
-    vintage: "Ookla 2026 Q3"
+    vintage: "Ookla last 4 quarters to 2026 Q3"
     default_visible: false
     publishable: true
 
@@ -697,11 +699,11 @@ layers:
     format: integer
     scale: log
     description: >-
-      Number of Ookla map tiles with fixed-broadband tests whose centre falls in the district, 2026 Q3. Crowd-sourced
-      tests; reflects where people test, not coverage.
+      Number of Ookla map tiles with fixed-broadband tests whose centre falls in the district, summed over the last 4
+      quarters to 2026 Q3. Crowd-sourced tests; reflects where people test, not coverage.
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
     attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
-    vintage: "Ookla 2026 Q3"
+    vintage: "Ookla last 4 quarters to 2026 Q3"
     default_visible: false
     publishable: true
 
@@ -717,11 +719,11 @@ layers:
     format: integer
     scale: log
     description: >-
-      Number of Ookla map tiles with mobile tests whose centre falls in the district, 2026 Q3. Crowd-sourced tests;
-      reflects where people test, not coverage.
+      Number of Ookla map tiles with mobile tests whose centre falls in the district, summed over the last 4 quarters
+      to 2026 Q3. Crowd-sourced tests; reflects where people test, not coverage.
     licence: "CC BY-NC-SA 4.0 (Ookla Open Data)"
     attribution: "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3"
-    vintage: "Ookla 2026 Q3"
+    vintage: "Ookla last 4 quarters to 2026 Q3"
     default_visible: false
     publishable: true
 

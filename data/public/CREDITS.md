@@ -17,12 +17,12 @@
 * Built-up share of district: Overture Maps Foundation, release 2026-12-16.0 (OSM, Google, Microsoft, Esri contributors) (ODbL 1.0 (Overture Maps Foundation; sources OSM, Google, Microsoft, Esri - see record licences); Overture release 2026-12-16.0).
 * Buildings within 1 h of corridor station: Overture Maps Foundation, release 2026-12-16.0; travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0 (ODbL 1.0 (Overture); CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); Overture release 2026-12-16.0; GRUFS V1 friction; stations file received 2026).
 * Buildings within 1 h of corridor station: Overture Maps Foundation, release 2026-12-16.0; travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0 (ODbL 1.0 (Overture); CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); Overture release 2026-12-16.0; GRUFS V1 friction; stations file received 2026).
-* Fixed download speed: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
-* Mobile download speed: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
-* Fixed broadband tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
-* Mobile tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
-* Fixed broadband tiles with tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
-* Mobile tiles with tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
+* Fixed download speed: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla last 4 quarters to 2026 Q3).
+* Mobile download speed: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla last 4 quarters to 2026 Q3).
+* Fixed broadband tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla last 4 quarters to 2026 Q3).
+* Mobile tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla last 4 quarters to 2026 Q3).
+* Fixed broadband tiles with tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla last 4 quarters to 2026 Q3).
+* Mobile tiles with tests: Speedtest by Ookla Global Fixed and Mobile Network Performance Maps, 2026 Q3 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla last 4 quarters to 2026 Q3).
 * Time to corridor station: Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0) (CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0; GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026).
 * Time to corridor station: Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0) (CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0; GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026).
 * Within 1 h: Travel time modelled from GRUFS V1 (4TU.ResearchData), CC BY-NC-SA 4.0; WorldPop 2025 (CC BY 4.0) (CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); WorldPop 2025 CC BY 4.0; GRUFS V1 friction; WorldPop R2025A v1 (alpha); stations file received 2026).

@@ -571,8 +571,8 @@ def gap_legend(scope: str) -> None:
 
 
 REGION_KPIS = ["population_within_radius", "population_density_within_radius",
-               "funding_per_1000_people_within_radius", "road_km_major_within_radius"]
-ZONE_KPIS = ["population_in_zone", "road_km_major_in_zone"]
+               "funding_per_1000_people_within_radius", "road_km_major_within_radius", "buildings_within_radius"]
+ZONE_KPIS = ["population_in_zone", "road_km_major_in_zone", "buildings_in_zone"]
 REGION_FILTER_NOTE = (
     "**Population, density, roads and funding per 1,000 people** are district-level: the Country and Province "
     "filters choose the districts; the other filters (sector, agency, status, dates) change only the funding in "
@@ -601,9 +601,11 @@ def region_kpis(params: dict) -> None:
     except (ValueError, KeyError, IndexError):
         pass
     fmt = {"population_within_radius": fmt_int, "population_density_within_radius": lambda v: f"{v:,.1f} /km²",
-           "funding_per_1000_people_within_radius": fmt_usd, "road_km_major_within_radius": lambda v: f"{v:,.0f} km"}
+           "funding_per_1000_people_within_radius": fmt_usd, "road_km_major_within_radius": lambda v: f"{v:,.0f} km",
+           "buildings_within_radius": fmt_int}
     exact = {"population_within_radius": ("population_in_zone", lambda v: f"{v:,.0f} people"),
-             "road_km_major_within_radius": ("road_km_major_in_zone", lambda v: f"{v:,.0f} km")}
+             "road_km_major_within_radius": ("road_km_major_in_zone", lambda v: f"{v:,.0f} km"),
+             "buildings_within_radius": ("buildings_in_zone", lambda v: f"{v:,.0f} buildings")}
     cols = st.columns(len(have))
     for col, m in zip(cols, have):
         spec, v = q.metrics[m], r[m]
@@ -642,6 +644,7 @@ def page_map():
     rule = c2.radio("Selection rule", list(RULES), format_func=lambda r: RULES[r].replace("R km", f"{radius} km"),
                     key="m_rule")
     network = c3.radio("Railway", list(NETWORKS), format_func=NETWORKS.get, key="m_network")
+    st.caption("Railway = Lobito corridor lines (existing and proposed), not the full national networks.")
     params = {"radius_km": radius, "rule": rule, "network": network}
     q = engine()
 
