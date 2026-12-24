@@ -20,6 +20,7 @@ geo = [
     "pyproj>=3.8.0",
     "rasterio>=1.5.2",
     "rasterstats>=0.23.0",
+    "scikit-image>=0.26.0",
     "scipy>=1.18.1",
     "shapely>=2.2.0",
 ]
