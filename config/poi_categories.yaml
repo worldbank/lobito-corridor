@@ -1,0 +1,27 @@
+# Maps raw POI categories to the overlay categories used by scripts/build_overlays.py.
+# osm:      OSM fclass (gis_osm_pois_free_1 / gis_osm_pois_a_free_1)
+# overture: Overture places taxonomy.primary
+# Anything not listed here is dropped and reported as unmapped.
+health:
+  osm: [clinic, doctors, hospital, pharmacy, chemist, dentist, veterinary]
+  overture: [health_care, hospital, pharmacy, doctors_office, dental_clinic, outpatient_care_facility, laboratory_testing]
+education:
+  osm: [school, college, university, kindergarten]
+  overture: [school, elementary_school, high_school, middle_school, college_university, education, private_school,
+             public_school, preschool, day_care_preschool, educational_service, specialty_school, language_school]
+markets_retail:
+  osm: [marketplace, supermarket, convenience, clothes, butcher, greengrocer, bakery, department_store, mall, general]
+  overture: [grocery_store, shopping, shopping_mall, convenience_store, clothing_store, butcher_shop, bakery,
+             department_store, home_goods_store, hardware_store, food_and_drink]
+finance:
+  osm: [bank, atm]
+  overture: [financial_service, bank_or_credit_union, atm, installment_loans, money_transfer_service]
+fuel:
+  osm: [fuel]
+  overture: [gas_station]
+lodging:
+  osm: [hotel, guesthouse, hostel, motel, camp_site, caravan_site, chalet]
+  overture: [hotel, lodging, lodge, bed_and_breakfast, hostel, resort, holiday_rental_home, motel]
+government:
+  osm: [police, town_hall, courthouse, embassy, consulate, fire_station, post_office, public_building]
+  overture: [government_office, police_station, town_hall, embassy, community_and_government, courthouse, post_office]

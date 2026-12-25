@@ -305,6 +305,9 @@ def _map(monkeypatch, draft: bool):
     return at
 
 
+SURFACE_BUILDERS = (L.SURFACE_BUILDER, "density_image")
+
+
 @pytest.mark.parametrize("draft", [False, True])
 def test_app_loads_every_layer(monkeypatch, draft):
     at = _map(monkeypatch, draft)
@@ -319,13 +322,15 @@ def test_app_loads_every_layer(monkeypatch, draft):
         assert not at.exception, (v, [e.message for e in at.exception])
         spec = json.loads(at.get("deck_gl_json_chart")[0].proto.json)
         ids = [l["id"] for l in spec["layers"]]
-        surf = [i for i in ids if i.startswith("overlay_travel_time_surface")]
-        if surf:   # districts fill, surface bitmap, district outlines, then buffer and selected
-            assert ids[:4] == ["districts", surf[0], "district_outlines", "buffer"] and ids[4] == "selected"
+        surf = [i for i in ids if i.startswith(("overlay_travel_time_surface", "overlay_building_density"))]
+        n = len(surf)
+        if surf:   # districts fill, surface bitmaps, district outlines, then buffer and selected
+            assert ids[:1 + n] == ["districts"] + surf and ids[1 + n:3 + n] == ["district_outlines", "buffer"]
+            assert ids[3 + n] == "selected"
         else:
             assert ids[:3] == ["districts", "buffer", "selected"]
         above = [l["id"] for l in overlays if l.get("style", {}).get("draw_above_rail")]
-        below = [l["id"] for l in overlays if l["id"] not in above and l["builder"] != L.SURFACE_BUILDER]
+        below = [l["id"] for l in overlays if l["id"] not in above and l["builder"] not in SURFACE_BUILDERS]
         assert [i for i in ids if i.startswith("overlay_") and i not in surf] == [f"overlay_{i}" for i in below + above]
         assert ids[ids.index("rail") + 1:] == [f"overlay_{i}" for i in above]
         legend = " ".join(m.value for m in at.markdown)

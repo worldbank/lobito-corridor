@@ -20,9 +20,12 @@ from . import config as cfg
 
 BUILDERS = ("raster_zonal_sum", "travel_time_raster_zonal", "ratio_of_two_variables", "vector_length_by_class",
             "point_count", "nearest_point_distance", "nearest_class_distance", "vector_overlay", "travel_time_surface",
-            "building_zonal", "processed_district_column")
+            "building_zonal", "processed_district_column", "point_overlay", "tile_overlay", "density_image")
 THEMES = ("Funding", "People", "Access", "Infrastructure", "Risk", "Activity")   # district_variable `theme:` (app colour radio)
 SURFACE_BUILDER = "travel_time_surface"        # overlay drawn as a PNG (scripts/build_travel_time_overlay.py)
+# overlays built outside build_layers.py: scripts/build_overlays.py (parquet) and scripts/build_building_overlay.py (PNG)
+OVERLAY_BUILDERS = ("point_overlay", "tile_overlay", "density_image")
+OVERLAY_THEMES = THEMES   # overlay `theme:` groups the sidebar ticks
 SURFACE_SCENARIOS = ("existing", "with_proposed")
 KINDS = ("district_variable", "overlay")
 SCALES = ("linear", "log")
@@ -78,8 +81,12 @@ def validate(reg: dict) -> list[str]:
         ds = (l["inputs"] or {}).get("dataset")
         if ds is not None and ds not in datasets:
             errs.append(f"{lid}: unknown dataset {ds!r}")
-        if l["kind"] == "overlay" and l["builder"] not in ("vector_overlay", SURFACE_BUILDER):
-            errs.append(f"{lid}: overlays use the vector_overlay or travel_time_surface builder")
+        if l["kind"] == "overlay" and l["builder"] not in ("vector_overlay", SURFACE_BUILDER, *OVERLAY_BUILDERS):
+            errs.append(f"{lid}: overlays use the vector_overlay, travel_time_surface or point/tile/density builder")
+        if l["kind"] == "overlay" and l["builder"] in OVERLAY_BUILDERS and not l.get("theme") in OVERLAY_THEMES:
+            errs.append(f"{lid}: overlay needs theme in {OVERLAY_THEMES}")
+        if l["kind"] == "overlay" and l.get("theme") is not None and l["theme"] not in OVERLAY_THEMES:
+            errs.append(f"{lid}: theme {l['theme']!r} not in {OVERLAY_THEMES}")
         if l["builder"] == SURFACE_BUILDER and (l["kind"] != "overlay"
                                                 or (l.get("inputs") or {}).get("scenario") not in SURFACE_SCENARIOS):
             errs.append(f"{lid}: travel_time_surface is an overlay with inputs.scenario in {SURFACE_SCENARIOS}")
@@ -158,6 +165,23 @@ def surface_files(layer: dict) -> tuple[str, str]:
     """(PNG, JSON sidecar) written by scripts/build_travel_time_overlay.py for a travel_time_surface overlay."""
     scen = layer["inputs"]["scenario"]
     return f"tt_lcstation_{scen}.png", f"tt_lcstation_{scen}.json"
+
+
+def overlay_files(layer: dict) -> list[str]:
+    """File names an overlay has in data/processed/overlays/ (the bundle copies them to the public bundle)."""
+    b = layer["builder"]
+    if b == SURFACE_BUILDER:
+        return list(surface_files(layer))
+    if b in ("point_overlay", "tile_overlay"):          # scripts/build_overlays.py
+        return [f"{layer['inputs']['file']}.parquet"]
+    if b == "density_image":                            # scripts/build_building_overlay.py
+        return [f"{layer['inputs']['file']}.png", f"{layer['inputs']['file']}.json"]
+    return [overlay_file(layer)]
+
+
+def overlay_subdir(layer: dict) -> str:
+    """Folder inside data/public/ for an overlay: vector overlays sit at the top level, the rest in overlays/."""
+    return "" if layer["builder"] == "vector_overlay" else "overlays/"
 
 
 def show_draft() -> bool:

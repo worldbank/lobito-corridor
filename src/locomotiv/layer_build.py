@@ -562,7 +562,7 @@ BUILDER_FUNCS = {f.__name__: f for f in (raster_zonal_sum, travel_time_raster_zo
                                          vector_length_by_class, point_count, nearest_point_distance,
                                          nearest_class_distance, vector_overlay, building_zonal,
                                          processed_district_column)}
-assert set(BUILDER_FUNCS) | {L.SURFACE_BUILDER} == set(L.BUILDERS)  # surfaces are PNGs, built by build_travel_time_overlay.py
+assert set(BUILDER_FUNCS) | {L.SURFACE_BUILDER, *L.OVERLAY_BUILDERS} == set(L.BUILDERS)  # surfaces, points, tiles and density PNGs are built by their own scripts
 
 
 def order(reg: dict) -> list[dict]:

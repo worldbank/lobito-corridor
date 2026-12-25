@@ -34,6 +34,11 @@
 * Major roads (within 300 km of the corridor railway): © OpenStreetMap contributors (Geofabrik extract) (ODbL 1.0; OSM extract 2026-12-09).
 * Mineral facilities (USGS, 2018): Padilla et al. 2021, Compilation of Geospatial Data (GIS) for the Mineral Industries and Related Infrastructure of Africa, USGS data release, https://doi.org/10.5066/P97EQWXP (Public domain (U.S. Government work); the usgs.gov data page marks it CC0 1.0 (https://www.usgs.gov/data/compilation-geospatial-data-gis-mineral-industries-and-related-infrastructure-africa); 2018 (Zambia 2017); USGS release 2021).
 * Railway stations (Lobito Corridor): Lobito Corridor project team (Open, as agreed with the project team (source to be confirmed); file received 2026-12-13).
+* Conflict and protest events (ACLED): ACLED, acleddata.com, snapshot 2026-12-24 (ACLED Terms of Use (acleddata.com); see CREDITS.md; ACLED snapshot 2026-12-24).
+* Mobile and fixed speed tests (Ookla tiles, 2026 Q3): Ookla Speedtest Open Data, 2026 Q3, CC BY-NC-SA 4.0 (CC BY-NC-SA 4.0 (Ookla Open Data); Ookla 2026 Q3).
+* Points of interest (OSM and Overture): © OpenStreetMap contributors (Geofabrik); Overture Maps Foundation places, release 2026-12-16.0 (ODbL 1.0 (OpenStreetMap); CDLA Permissive 2.0 (Overture Maps Foundation places); OSM Geofabrik extract; Overture 2026-12-16.0).
+* Mobile cell towers (OpenCelliD): OpenCelliD, opencellid.org, CC BY-SA 4.0 (CC BY-SA 4.0 (OpenCelliD); OpenCelliD per-MCC files (see build_overlays.py)).
+* Building density (500 m): Overture Maps Foundation, release 2026-12-16.0 (buildings) (ODbL 1.0 (Overture Maps Foundation buildings); Overture 2026-12-16.0).
 * Travel time to corridor station, existing railway (surface): GRUFS V1 (Kosmidou-Bradley et al. 2026, 4TU.ResearchData) (CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); GRUFS V1 friction; stations file received 2026-12-13).
 * Travel time to corridor station, incl. proposed link (surface): GRUFS V1 (Kosmidou-Bradley et al. 2026, 4TU.ResearchData) (CC BY-NC-SA 4.0 (GRUFS V1, 4TU.ResearchData); GRUFS V1 friction; stations file received 2026-12-13).
 * High-voltage lines (>= 66 kV, within 300 km of the corridor railway): © OpenStreetMap contributors (ODbL); Overture Maps Foundation (ODbL 1.0 (OpenStreetMap-derived, via Overture Maps); Overture release 2026-11-18.0).

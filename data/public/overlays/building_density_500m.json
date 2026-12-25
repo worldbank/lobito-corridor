@@ -1,0 +1,49 @@
+{
+  "id": "building_density",
+  "bounds_lonlat": [
+    11.50169,
+    -18.09063,
+    34.0,
+    5.48785
+  ],
+  "size_px": [
+    5009,
+    5320
+  ],
+  "resolution_m": 500,
+  "crs": "EPSG:3857",
+  "units": "buildings per km\u00b2",
+  "bins": [
+    {
+      "label": "1-10",
+      "min": 1,
+      "colour": "rgb(254,229,217)"
+    },
+    {
+      "label": "10-50",
+      "min": 10,
+      "colour": "rgb(252,174,145)"
+    },
+    {
+      "label": "50-200",
+      "min": 50,
+      "colour": "rgb(251,106,74)"
+    },
+    {
+      "label": "200-1,000",
+      "min": 200,
+      "colour": "rgb(203,24,29)"
+    },
+    {
+      "label": ">1,000",
+      "min": 1000,
+      "colour": "rgb(103,0,13)"
+    }
+  ],
+  "licence": "ODbL 1.0",
+  "attribution": "Overture Maps Foundation",
+  "release": "2026-12-16.0",
+  "nonzero_cells": 2082376,
+  "source": "data/processed/buildings bld_count_{AGO,COD,ZMB}_100m.tif",
+  "png": "building_density_500m.png"
+}

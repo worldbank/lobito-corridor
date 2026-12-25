@@ -3,8 +3,8 @@
   "files": [
     {
       "file": "CREDITS.md",
-      "bytes": 8256,
-      "sha256": "25305dfce0530d275321aef8cecfbeba982e4dc8381daec384f3070f1e45732e",
+      "bytes": 9158,
+      "sha256": "7f49b081be645f384e4a7e345bd42cfda39f5f3b3e5688fc37661c64621b17a7",
       "layer_ids": []
     },
     {
@@ -138,6 +138,54 @@
       "sha256": "3d5763357b4f9b411eb06fc8248c8c4cf5ddb6c0ada587ed7d578d9f7086d458",
       "layer_ids": [
         "roads_major"
+      ]
+    },
+    {
+      "file": "overlays/acled_events.parquet",
+      "bytes": 816712,
+      "sha256": "c03df1598f1a036ef937584be00f28d3dee53d42c27156a123ba0bed153434f7",
+      "layer_ids": [
+        "acled_events"
+      ]
+    },
+    {
+      "file": "overlays/building_density_500m.json",
+      "bytes": 929,
+      "sha256": "6c4e927cc89bc0d6935fe4690e954e07471d9bf328ed64e957f75f13d2722a77",
+      "layer_ids": [
+        "building_density_500m"
+      ]
+    },
+    {
+      "file": "overlays/building_density_500m.png",
+      "bytes": 2794287,
+      "sha256": "709b1fad3b7dce18a535c50fbccec3c157a304ee915bf5b953c3ff2c3b626335",
+      "layer_ids": [
+        "building_density_500m"
+      ]
+    },
+    {
+      "file": "overlays/ookla_tiles.parquet",
+      "bytes": 313435,
+      "sha256": "a208356ceec9dacdec2ff41807068fe3d9e2455913610551aff12ddabc8a169f",
+      "layer_ids": [
+        "ookla_tiles"
+      ]
+    },
+    {
+      "file": "overlays/opencellid_cells.parquet",
+      "bytes": 519552,
+      "sha256": "e0476d4544930a9addbdee779a9ca13abfaaa1b89d994b976c1de9765079fd1b",
+      "layer_ids": [
+        "opencellid_cells"
+      ]
+    },
+    {
+      "file": "overlays/pois.parquet",
+      "bytes": 1133651,
+      "sha256": "9846fe3a3d3330ffabe6fb401db8c7b8a528affa2f5ce82fc866735c857876e9",
+      "layer_ids": [
+        "pois"
       ]
     },
     {

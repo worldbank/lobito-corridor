@@ -23,6 +23,7 @@ import sys
 
 import pandas as pd
 import plotly.express as px
+import pyarrow.parquet as pq
 import pydeck as pdk
 import streamlit as st
 
@@ -32,7 +33,7 @@ try:
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from locomotiv import config as cfg, layers as L
+from locomotiv import config as cfg, layers as L, overlays as OV
 from locomotiv.formatting import fmt_int, fmt_usd, fmt_value
 from locomotiv.metrics import MetricEngine
 from pydeck.bindings.json_tools import serialize
@@ -123,10 +124,7 @@ def overlay_path(layer: dict):
     folder = DATA if layer["publishable"] else STAGING
     if not layer["publishable"] and not L.show_draft():
         return None
-    if layer["builder"] == L.SURFACE_BUILDER:              # PNG surface lives in the bundle's overlays/ folder
-        p = folder / "overlays" / L.surface_files(layer)[0]
-    else:
-        p = folder / L.overlay_file(layer)
+    p = folder / L.overlay_subdir(layer) / L.overlay_files(layer)[0]     # first file: GeoJSON, parquet or PNG
     return p if p.exists() else None
 
 
@@ -142,23 +140,153 @@ def surface_uri(path: str) -> str:
     return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode("ascii")
 
 
+APP_STATIC = Path(__file__).resolve().parent / "static"     # copied here by scripts/build_public_bundle.py
+
+
+def image_source(path: str) -> str:
+    """Image overlays load by URL from app/static (enableStaticServing); a data URI if that copy is missing."""
+    name = Path(path).name
+    if (APP_STATIC / name).exists():
+        return f"app/static/{name}"
+    return surface_uri(path)
+
+
 def surface_layer(layer: dict) -> pdk.Layer:
-    """Travel-time surface as a BitmapLayer: image from data/public, bounds (lon/lat) from its JSON sidecar."""
+    """PNG overlay (travel-time surface or building density) as a BitmapLayer; bounds (lon/lat) from its JSON sidecar."""
     path = str(overlay_path(layer))
     w, s, e, n = surface_meta(path)["bounds_lonlat"]
-    # pdk.types.String keeps the data URI literal; a bare string is parsed by deck.gl as an expression ("@@=...")
-    return pdk.Layer("BitmapLayer", id=f"overlay_{layer['id']}", image=pdk.types.String(surface_uri(path)),
-                     bounds=[w, s, e, n], opacity=0.6, pickable=False)
+    # pdk.types.String keeps the URL literal; a bare string is parsed by deck.gl as an expression ("@@=...")
+    return pdk.Layer("BitmapLayer", id=f"overlay_{layer['id']}", image=pdk.types.String(image_source(path)),
+                     bounds=[w, s, e, n], opacity=0.6 if layer["builder"] == L.SURFACE_BUILDER else 0.7,
+                     pickable=False)
+
+
+def chips_html(items: list) -> str:
+    return "".join(f"<span style='display:inline-block;width:14px;height:14px;background:{colour};"
+                   f"border:1px solid #888;margin:0 4px 0 12px;vertical-align:middle'></span>{html.escape(label)}"
+                   for label, colour in items)
 
 
 def surface_legend(layer: dict):
     meta = surface_meta(str(overlay_path(layer)))
-    chips = "".join(f"<span style='display:inline-block;width:14px;height:14px;background:{b['colour']};"
-                    f"border:1px solid #888;margin:0 4px 0 12px;vertical-align:middle'></span>{html.escape(b['label'])}"
-                    for b in meta["bins"])
-    st.markdown(f"**{html.escape(layer['label'])}, hours to the nearest station:**{chips} "
-                f"<span style='margin-left:12px'>transparent = no data or not reachable</span>",
-                unsafe_allow_html=True)
+    chips = chips_html([(b["label"], b["colour"]) for b in meta["bins"]])
+    if layer["builder"] == L.SURFACE_BUILDER:
+        st.markdown(f"**{html.escape(layer['label'])}, hours to the nearest station:**{chips} "
+                    f"<span style='margin-left:12px'>transparent = no data or not reachable</span>",
+                    unsafe_allow_html=True)
+    else:
+        st.markdown(f"**{html.escape(layer['label'])}, buildings per km²:**{chips} "
+                    f"<span style='margin-left:12px'>transparent = no buildings; {html.escape(layer['attribution'])}"
+                    f"</span>", unsafe_allow_html=True)
+
+
+# ---- point, tile and image overlays (data/public/overlays/*.parquet) ------------------------------------------
+OV_KIND = {"acled_events": "acled", "ookla_tiles": "ookla", "pois": "poi", "opencellid_cells": "cell"}
+POINT_BUILDERS = ("point_overlay", "tile_overlay")
+IMAGE_BUILDERS = (L.SURFACE_BUILDER, "density_image")    # BitmapLayer: PNG + JSON sidecar
+ACLED_DEFAULT_YEARS = 3
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _parquet(path: str, mtime_ns: int) -> pd.DataFrame:
+    return pd.read_parquet(path)
+
+
+@st.cache_data(show_spinner=False, max_entries=4)
+def _snapshot(path: str, mtime_ns: int) -> str:
+    """ACLED snapshot date, stored in the parquet metadata by scripts/build_overlays.py."""
+    return (pq.read_metadata(path).metadata or {}).get(b"snapshot", b"").decode()
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def overlay_records(kind: str, path: str, mtime_ns: int, iso3: tuple, sel: tuple, cap: int) -> tuple[pd.DataFrame, int]:
+    """Filtered, capped records for one point or tile overlay: (rows sent, rows that match the filters)."""
+    df = _parquet(path, mtime_ns)
+    if kind == "acled":
+        view, build = OV.acled_view(df, list(iso3), list(sel[2]), sel[0], sel[1]), OV.acled_points
+    elif kind == "ookla":
+        view, build = OV.ookla_view(df, list(iso3), list(sel[0])), OV.ookla_polygons
+    elif kind == "poi":
+        view, build = OV.poi_view(df, list(iso3), list(sel[0]), list(sel[1])), OV.poi_points
+    else:
+        view, build = OV.cell_view(df, list(iso3), list(sel[0])), OV.cell_points
+    shown, total = OV.capped(view, cap)
+    return build(shown), total
+
+
+def overlay_controls(layer: dict) -> tuple:
+    """Controls under a ticked point or tile overlay (sidebar). Returns the selection for overlay_records."""
+    path = overlay_path(layer)
+    k = layer["id"]
+    p, mt = str(path), path.stat().st_mtime_ns
+    kind = OV_KIND[k]
+    if kind == "acled":
+        df, snap = _parquet(p, mt), date.fromisoformat(_snapshot(p, mt))
+        default_lo = snap.replace(year=snap.year - ACLED_DEFAULT_YEARS)
+        rng = st.sidebar.date_input("Event dates", value=(default_lo, snap),
+                                    min_value=date.fromisoformat(df["event_date"].min()), max_value=snap,
+                                    key=f"ov_{k}_dates")
+        start, end = rng if isinstance(rng, (tuple, list)) and len(rng) == 2 else (default_lo, snap)
+        types = st.sidebar.multiselect("Event types", list(OV.ACLED_COLOURS), default=list(OV.ACLED_COLOURS),
+                                       key=f"ov_{k}_types")
+        return (start.isoformat(), end.isoformat(), tuple(types))
+    if kind == "ookla":
+        return (tuple(st.sidebar.multiselect("Network", OV.OOKLA_TYPES, default=OV.OOKLA_TYPES, key=f"ov_{k}_net")),)
+    if kind == "poi":
+        cats = st.sidebar.multiselect("Categories (at least one)", OV.POI_CATEGORIES, default=["health"],
+                                      key=f"ov_{k}_cats")
+        srcs = st.sidebar.multiselect("Source", ["OSM", "Overture"], default=["OSM", "Overture"], key=f"ov_{k}_src")
+        if not cats:
+            st.sidebar.warning("Choose at least one category to show these points.")
+        return (tuple(cats), tuple(srcs))
+    radios = st.sidebar.multiselect("Radio", list(OV.OPENCELLID_COLOURS), default=list(OV.OPENCELLID_COLOURS),
+                                    format_func=lambda r: f"{r} ({OV.OPENCELLID_LABEL[r]})", key=f"ov_{k}_radio")
+    return (tuple(radios),)
+
+
+def point_layer(layer: dict, sel: tuple, iso3: tuple):
+    """(pydeck layer, rows matching the filters, rows sent) for a ticked point or tile overlay; None if nothing to draw."""
+    path = overlay_path(layer)
+    if path is None or any(not s for s in sel):
+        return None
+    kind = OV_KIND[layer["id"]]
+    recs, total = overlay_records(kind, str(path), path.stat().st_mtime_ns, iso3, sel, int(layer["inputs"]["cap"]))
+    data, id_ = recs.to_dict("records"), f"overlay_{layer['id']}"
+    if kind == "ookla":
+        lay = pdk.Layer("PolygonLayer", data, id=id_, pickable=True, filled=True, stroked=False,
+                        get_polygon="polygon", get_fill_color="color")
+    elif kind == "acled":
+        lay = pdk.Layer("ScatterplotLayer", data, id=id_, pickable=True, get_position="position",
+                        get_fill_color="color", get_radius="radius", radius_units=PIXELS,
+                        radius_min_pixels=3, radius_max_pixels=14)
+    else:
+        lay = pdk.Layer("ScatterplotLayer", data, id=id_, pickable=True, get_position="position",
+                        get_fill_color="color", get_radius=4, radius_units=PIXELS,
+                        radius_min_pixels=2, radius_max_pixels=8)
+    return lay, total, len(recs)
+
+
+def point_legend(layer: dict, sel: tuple):
+    kind = OV_KIND[layer["id"]]
+    if kind == "acled":
+        chips = chips_html([(t, f"rgb({','.join(map(str, c))})") for t, c in OV.ACLED_COLOURS.items()])
+        snap = _snapshot(str(overlay_path(layer)), overlay_path(layer).stat().st_mtime_ns)
+        note = (f"Faded = approximate location (precision 2 or 3); radius grows with fatalities. "
+                f"ACLED, acleddata.com, snapshot {snap}.")
+    elif kind == "ookla":
+        chips = chips_html([(f"{lab} Mbps" if lim != float("inf") else ">60 Mbps",
+                             f"rgb({','.join(map(str, c))})") for lim, lab, c in OV.OOKLA_BINS])
+        note = "Download speed. Crowd-sourced tests; shows where people test, not coverage."
+    elif kind == "poi":
+        chips = chips_html([(c, f"rgb({','.join(map(str, OV.POI_COLOURS[c]))})") for c in sel[0]])
+        note = "Source: OpenStreetMap (Geofabrik, ODbL) and Overture Maps Foundation places (confidence >= 0.5)."
+    else:
+        chips = chips_html([(OV.OPENCELLID_LABEL[r], f"rgb({','.join(map(str, OV.OPENCELLID_COLOURS[r]))})")
+                            for r in OV.OPENCELLID_COLOURS])
+        note = ("Crowd-sourced cell records; DRC is mostly 2G records, which reflects who contributes data, "
+                "not the network.")
+    st.markdown(f"**{html.escape(layer['label'])}:**{chips} <span style='margin-left:12px'>"
+                f"{html.escape(note)}</span>", unsafe_allow_html=True)
 
 
 
@@ -688,8 +816,19 @@ def page_map():
     gap_scope = (st.sidebar.radio("Compare districts within", list(GAP_SCOPES), format_func=GAP_SCOPES.get,
                                   key="m_gap_scope") if gap_on else "region")
     st.sidebar.subheader("Overlays")
-    shown_ovls = [l for l in ovls if st.sidebar.checkbox(l["label"] + tag(l), value=l["default_visible"],
-                                                          key=f"l_ov_{l['id']}")]
+    shown_ovls, sel_by_id = [], {}
+    for theme in L.THEMES:                                    # grouped by theme; a theme shows only if it has overlays
+        group = [l for l in ovls if l["theme"] == theme]
+        if not group:
+            continue
+        st.sidebar.markdown(f"**{theme}**")
+        for l in group:
+            if st.sidebar.checkbox(l["label"] + tag(l), value=l["default_visible"], key=f"l_ov_{l['id']}"):
+                shown_ovls.append(l)
+                if l["builder"] in POINT_BUILDERS:              # controls appear only when the overlay is ticked
+                    sel_by_id[l["id"]] = overlay_controls(l)
+    countries = st.session_state.ctx["filters"].get("country") or COUNTRIES
+    iso3 = tuple(sorted(OV.ISO3[c] for c in countries))       # the country filter applies to every overlay
     var = None if colour_by in ("funding", "gap_ratio") else by_key[colour_by]
     fill_text = ("allocated corridor funding (all districts, independent of the radius)" if colour_by == "funding"
                  else "funding gap ratio (indicative; compared within " + GAP_SCOPES[gap_scope] + ")" if gap_on
@@ -768,12 +907,26 @@ def page_map():
                              "Population": values["population"].get(code), "Funding (USD)": v,
                              "Funding per person (USD)": gap_value("funding_per_person_usd", code),
                              "Gap ratio": ratio, "Shortfall (USD)": gap_value("funding_shortfall_usd", code)})
-    surfaces = [l for l in shown_ovls if l["builder"] == L.SURFACE_BUILDER]
-    vector_ovls = [l for l in shown_ovls if l["builder"] != L.SURFACE_BUILDER]
-    above_rail = [l for l in vector_ovls if l.get("style", {}).get("draw_above_rail")]
-    overlay_layers = [overlay_layer(l) for l in vector_ovls if l not in above_rail]
+    surfaces = [l for l in shown_ovls if l["builder"] in IMAGE_BUILDERS]
+    overlay_layers, top_layers, point_info = [], [], []
+    shown_ids = {l["id"] for l in shown_ovls}
+    for l in (x for x in ovls if x["id"] in shown_ids):       # registry order keeps the draw stack stable
+        if l["builder"] in IMAGE_BUILDERS:
+            continue
+        if l["builder"] in POINT_BUILDERS:
+            built = point_layer(l, sel_by_id[l["id"]], iso3)
+            if built is None:                                 # nothing to draw (e.g. no POI category ticked)
+                continue
+            lay, total, sent = built
+            point_info.append((l, sel_by_id[l["id"]], total, sent))
+        else:
+            lay = overlay_layer(l)
+        (top_layers if l.get("style", {}).get("draw_above_rail") else overlay_layers).append(lay)
+    for l, _, total, sent in point_info:
+        if sent < total:
+            st.sidebar.caption(f"{l['label']}: Showing {fmt_int(sent)} of {fmt_int(total)}; narrow the filters.")
     layers = map_layers(fc(feats), fc(selected), buffer_feature(network, radius), rail_layer(network), overlay_layers,
-                        top=[overlay_layer(l) for l in above_rail], surface=[surface_layer(l) for l in surfaces])
+                        top=top_layers, surface=[surface_layer(l) for l in surfaces])
     st.pydeck_chart(CompactDeck(layers=layers, map_provider="carto", map_style="light",
                              initial_view_state=pdk.ViewState(latitude=-11.5, longitude=22.5, zoom=4.3),
                              tooltip=TOOLTIP),
@@ -786,6 +939,8 @@ def page_map():
         var_legend(var, scale)
     for l in surfaces:
         surface_legend(l)
+    for l, sel, _, _ in point_info:
+        point_legend(l, sel)
     if gap_on and gap_rows:
         st.markdown("**Districts in the selected region, ranked by funding shortfall** (population share minus funding "
                     "share, USD; rated districts only)")

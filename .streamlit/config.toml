@@ -6,3 +6,6 @@
 [server]
 # The map sends ~3.9 MB of GeoJSON per rerun; permessage-deflate brings it to ~1.1 MB on the wire.
 enableWebsocketCompression = true
+# Image overlays (the travel-time surface and building density PNGs) are served from app/static/ by URL,
+# which keeps them out of every rerun's payload (scripts/build_public_bundle.py copies them there).
+enableStaticServing = true

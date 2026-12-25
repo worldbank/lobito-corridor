@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("streamlit")
@@ -91,7 +92,8 @@ def test_map_tooltip_is_html_and_surface_image_is_literal():
     bitmaps = [l for l in _deck_layers(at) if l.get("@@type") == "BitmapLayer"]
     assert bitmaps, "travel-time surface overlay should be drawn"
     for layer in bitmaps:
-        assert layer["image"].startswith("data:image/png;base64,"), layer["image"][:30]
+        img = layer["image"]  # static URL when app/static has the PNG, data URI fallback otherwise
+        assert img.startswith("app/static/") or img.startswith("data:image/png;base64,"), img[:30]
         assert layer.get("pickable") is False
 
 
@@ -257,3 +259,40 @@ def test_district_tooltip_has_gap_lines_for_region_districts():
     tips = [f["properties"]["tip_body"] for f in districts["data"]["features"]
             if "In selected region: yes" in f["properties"]["tip_body"]]
     assert tips and all("Gap ratio: " in t and "Funding per person: " in t for t in tips)
+
+
+POINT_OVERLAYS = ["acled_events", "pois", "opencellid_cells"]
+TILE_OVERLAYS = ["ookla_tiles"]
+
+
+@pytest.mark.parametrize("layer_id", POINT_OVERLAYS + TILE_OVERLAYS + ["building_density_500m"])
+def test_overlay_ticks_with_default_filters(layer_id):
+    at = run("Map")
+    at.sidebar.checkbox(key=f"l_ov_{layer_id}").check()
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+
+
+def test_overlay_tooltips_are_plain_text():
+    from locomotiv import overlays as OV
+    for raw in ("a <b> & c", "x > y", "Tom & Jerry <3"):
+        out = OV.sanitise(raw)
+        assert "<" not in out and "&" not in out and ">" not in out, raw
+
+
+def test_overlay_coordinates_inside_aoi_and_rounded():
+    import pandas as pd
+    lon0, lat0, lon1, lat1 = 11.0, -18.5, 35.0, 6.0   # generous AOI box
+    for name in ("acled_events", "pois", "opencellid_cells", "ookla_tiles"):
+        df = pd.read_parquet(cfg.PUBLIC_DIR / "overlays" / f"{name}.parquet", columns=["lon", "lat"])
+        assert df["lon"].between(lon0, lon1).all() and df["lat"].between(lat0, lat1).all(), name
+        assert (df["lon"].round(5) == df["lon"]).all() and (df["lat"].round(5) == df["lat"]).all(), name
+
+
+def test_overlay_caps_respected():
+    from locomotiv import overlays as OV
+    big = pd.DataFrame({"x": range(50000)})
+    sent, matched = OV.capped(big, 40000)
+    assert len(sent) == 40000 and matched == 50000
+    small, matched = OV.capped(big.head(10), 40000)
+    assert len(small) == 10 and matched == 10

@@ -25,7 +25,7 @@ Never point the app at data/raw-downloads/ - those files contain names and e-mai
 
     uv run python scripts/build_public_bundle.py [--approved-only]
 """
-import argparse, hashlib, json, re
+import argparse, hashlib, json, re, shutil
 from pathlib import Path
 import pandas as pd
 
@@ -92,26 +92,28 @@ def registry_layers(src: Path) -> tuple[pd.DataFrame | None, dict, list[dict]]:
     elif cols:
         print(f"warning: {parquet} missing: no district layers published (run scripts/build_layers.py)")
     for l in L.layers(reg, "overlay", publishable=True):
-        if l["builder"] == L.SURFACE_BUILDER:            # PNG + JSON sidecar, both under overlays/ in the bundle
-            png, js = L.surface_files(l)
-            fp, fj = _not_staging(src / cfg.OVERLAY_DIR.name / png), _not_staging(src / cfg.OVERLAY_DIR.name / js)
-            if fp.exists() and fj.exists():
-                overlays[f"overlays/{png}"] = fp.read_bytes()
-                overlays[f"overlays/{js}"] = fj.read_text(encoding="utf-8")
-                included.append(l)
-            else:
-                print(f"warning: overlay {l['id']} not built yet (run scripts/build_travel_time_overlay.py)")
+        names = L.overlay_files(l)
+        files = [_not_staging(src / cfg.OVERLAY_DIR.name / n) for n in names]
+        if not all(f.exists() for f in files):
+            print(f"warning: overlay {l['id']} not built yet ({', '.join(names)} in {cfg.OVERLAY_DIR})")
             continue
-        f = _not_staging(src / cfg.OVERLAY_DIR.name / L.overlay_file(l))
-        if f.exists():
-            overlays[L.overlay_file(l)] = f.read_text(encoding="utf-8")
-            included.append(l)
-        else:
-            print(f"warning: overlay {l['id']} not built yet ({f})")
+        for n, f in zip(names, files):
+            if n.endswith(".parquet"):
+                _check_parquet(f)
+            overlays[L.overlay_subdir(l) + n] = f.read_bytes() if n.endswith((".png", ".parquet")) else f.read_text(encoding="utf-8")
+        included.append(l)
     return table, overlays, included
 
 
 ZONE_PUBLIC = "adm2_zone_totals.csv"
+
+
+def _check_parquet(f: Path) -> None:
+    """Refuse a parquet overlay with an e-mail address in any text column (the bytes are not scanned as text)."""
+    df = pd.read_parquet(f)
+    text = df.select_dtypes(include=["object", "string"]).astype(str)
+    if text.apply(lambda c: c.str.contains(EMAIL)).any().any():
+        raise SystemExit(f"E-mail address found in {f.name}; refusing to publish")
 
 
 def zone_totals_public(src: Path) -> tuple[pd.DataFrame | None, list[str]]:
@@ -184,11 +186,9 @@ def build(src: Path = cfg.OUT_DIR, out: Path = cfg.PUBLIC_DIR, approved_only: bo
         + "".join(f"* {L.credit_line(l)}.\n" for l in included), encoding="utf-8")
 
     layer_ids = {L.DISTRICT_PUBLIC: [l["id"] for l in included if l["kind"] == "district_variable"]}
-    layer_ids.update({L.overlay_file(l): [l["id"]] for l in included
-                      if l["kind"] == "overlay" and l["builder"] != L.SURFACE_BUILDER})
     for l in included:
-        if l["builder"] == L.SURFACE_BUILDER:
-            layer_ids.update({f"overlays/{f}": [l["id"]] for f in L.surface_files(l)})
+        if l["kind"] == "overlay":
+            layer_ids.update({L.overlay_subdir(l) + f: [l["id"]] for f in L.overlay_files(l)})
     layer_ids[ZONE_PUBLIC] = zone_ids
     write_manifest(out, written, layer_ids)
 
@@ -204,6 +204,7 @@ def build(src: Path = cfg.OUT_DIR, out: Path = cfg.PUBLIC_DIR, approved_only: bo
 
 
 MANIFEST = "MANIFEST.json"
+STATIC_DIR = cfg.ROOT / "app" / "static"
 
 
 def write_manifest(out: Path, written: list[str], layer_ids: dict) -> dict:
@@ -247,6 +248,10 @@ def main():
     r = build(a.src, a.out, a.approved_only)
     print(f"public bundle: {r['activities']} activities -> {a.out}  (e-mail scan clean: {r['files']} files)")
     print(f"registry layers published: {r['layers']}")
+    STATIC_DIR.mkdir(parents=True, exist_ok=True)              # image overlays are served by URL (enableStaticServing)
+    for png in sorted((a.out / "overlays").glob("*.png")):
+        shutil.copyfile(png, STATIC_DIR / png.name)
+    print(f"copied {len(list((a.out / 'overlays').glob('*.png')))} overlay PNG(s) to {STATIC_DIR}")
 
 
 if __name__ == "__main__":
